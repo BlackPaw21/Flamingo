@@ -1,0 +1,721 @@
+-- Flamingo 1.0.0, a light story-mode trainer for GTA VI (build 1.0.2.1), in the look of the game's own menus.
+-- https://github.com/BlackPaw21/Flamingo, MIT License, copyright (c) 2026 BlackPaw21
+--
+-- Install: put this file into the scripts folder of the runner that has VISE 0.9.10 or newer. Mangrove does it for you.
+-- Use: load your story, then press F12 (controller: LB + D-pad right). The menu's Help tab explains the rest.
+-- F1 teleports to the waypoint, F3 clears the wanted level. The keys can be changed a few lines down.
+-- It never changes models, outfits or looks.
+--
+-- Kept to syntax plain Lua 5.4 also accepts, so test_flamingo.lua can run it without the game.
+-- The UI kit runs the menu inside our own tick, so its rows may call the game directly.
+
+local NAME, VERSION = "Flamingo", "1.0.0"
+local KEY_MENU, KEY_TELEPORT, KEY_CLEAR_WANTED = "F12", "F1", "F3"
+local PAD_MENU = { "LB", "DPAD_RIGHT" }
+local STREAM_TIMEOUT_S = 12      -- the game may sit on a slow disk: allow a slow load
+local PLACES = 8
+local ATTR_MAX_HEALTH, ATTR_MAX_STAMINA = 30, 31
+
+local H = require("vise_helpers")
+local Nav = require("world_nav")
+local UI = require("ui_kit")
+
+-- Names and hashes from ViceHook's menu/weaponlist.h (github.com/0x000NULL/vicehook). Its licence is at the end of this file.
+local GROUPS = {
+    { title = "Pistols", gun = true, count = 1, list = {
+        { "Duke 1922 Pistol", 0x63701876 },
+        { "Fairview Kalinga .50", 0x29EB8AE0 },
+        { "Girardi ES9 Pistol", 0x362C337E },
+        { "Klose K17 MCD Pistol", 0x58A6DAA2 },
+        { "Klose K17 Pistol", 0x5875B5DC },
+        { "Pistol", 0x7F0243FE },
+        { "Schlamm DRX Pistol", 0x9FCAD864 },
+        { "Scorpio Nipper .38", 0xA0F6D6A7 },
+    } },
+    { title = "Revolvers", gun = true, count = 1, list = {
+        { "Duke Mustang .357 Revolver", 0x63900E61 },
+        { "Hawk & Little .38", 0xB0942FB7 },
+        { "Hawk & Little Morgan", 0x796A1F2A },
+        { "Scorpio Akulus Revolver", 0xA96D4140 },
+        { "Wortham WCR1", 0x40C2BFB8 },
+    } },
+    { title = "SMGs", gun = true, count = 1, list = {
+        { "AdB PD-90", 0x78F78BAD },
+        { "BZI Vatra", 0x5EA6E528 },
+        { "Deever Tech DSG SMG", 0x3B209582 },
+        { "Schlamm DW-9 SMG", 0x42A2194A },
+        { "Vom Feuer VF5", 0x9B877501 },
+        { "Vom Feuer VF5C", 0xEDDA1BF8 },
+        { "Wortham W-10", 0x241C85A2 },
+        { "Zhang Wu Type 9", 0x817F229B },
+    } },
+    { title = "Shotguns", gun = true, count = 1, list = {
+        { "Fortune & Son Gorse 425", 0x73C0E6BD },
+        { "Fortune & Son Moreland 850", 0xF238661C },
+        { "Girardi AZ1200 Shotgun", 0x2E40179C },
+        { "Girardi Super400 Shotgun", 0xA4C51AAE },
+        { "Girardi Verro Shotgun", 0x218CBD7D },
+        { "Goodwin Comshot 12", 0x8A47693C },
+        { "Kozlov KVGA-12", 0x62315124 },
+        { "Mason & Keen Longshot", 0x6EE185AC },
+        { "Mason & Keen Shortstraw", 0xDD26FA33 },
+        { "Shotgun", 0xE33BF980 },
+        { "Shrewsbury Drifter Shotgun", 0x3A7F4DE1 },
+        { "Shrewsbury Hobo Shotgun", 0xF6A49C8C },
+    } },
+    { title = "Assault rifles", gun = true, count = 1, list = {
+        { "AdB FRA", 0xD20C3144 },
+        { "Assault Rifle", 0xA13BCF8E },
+        { "Duke 556 Assault Rifle", 0x298D4E30 },
+        { "Hillinger Heathen", 0x1CDD313E },
+        { "Kozlov Hind Assault Rifle", 0x01B42DD9 },
+        { "Kozlov KZ-59", 0x5DD5E66D },
+        { "Vom Feuer VF-G1", 0xB371B958 },
+    } },
+    { title = "Tactical rifles", gun = true, count = 1, list = {
+        { "Hawk & Little Mediator", 0xE685E32F },
+        { "Hillinger M306", 0xACBF3E81 },
+        { "Hillinger M306 TMR", 0xCF339C0D },
+        { "Wortham W-14", 0x77080F3E },
+        { "Wortham W-22", 0x5694B416 },
+    } },
+    { title = "Sniper rifles", gun = true, count = 1, list = {
+        { "Fairview FF-50", 0xF6F083A9 },
+        { "Fairview FF-SR", 0x2F824957 },
+        { "Fortune & Son Laird 350", 0x13A8DC79 },
+        { "Shrewsbury SM-69", 0x3DB03763 },
+        { "Shrewsbury SMS-01", 0xC4E9D4ED },
+    } },
+    { title = "Machine guns", gun = true, count = 1, list = {
+        { "AdB M350", 0xD1882243 },
+        { "Goodwin LMG 6", 0xF2FB85F4 },
+    } },
+    { title = "Launchers", gun = true, count = 1, list = {
+        { "Arras Bullhead", 0x9C7767FE },
+        { "Deever Tech GLR40", 0x7115D13A },
+        { "Hauners H-AT (H-AT Launcher) 1", 0x1FEF3CBD },
+        { "Hauners H-AT (H-AT Launcher) 2", 0x5DDF8E20 },
+        { "Hillinger Boomer", 0x9A605B86 },
+    } },
+    { title = "Thrown", gun = false, count = 10, list = {
+        { "Flash Grenade", 0x82ACE2D4 },
+        { "Frag Grenade", 0xC24E18BF },
+        { "Molotov", 0x517AB3F0 },
+        { "Sticky Bomb", 0x25EAE03C },
+    } },
+    { title = "Special", gun = false, count = 1, list = {
+        { "Arras Flasher", 0xCECD88AB },
+        { "Coil Shocker", 0xF591E1D5 },
+    } },
+    { title = "Melee", gun = false, count = 1, list = {
+        { "Aluminum Bat", 0xA856495A },
+        { "Baseball Bat", 0x29E48687 },
+        { "Baton", 0x304358ED },
+        { "Brass Knuckles", 0xE9578D10 },
+        { "Bushcraft Knife", 0x8D6185FC },
+        { "Chef's Knife", 0x98E79C22 },
+        { "Claw Hammer (Hammer) 1", 0x3BB4EDF6 },
+        { "Claw Hammer (Hammer) 2", 0xF59F9D17 },
+        { "Claw Hammer (Hammer) 3", 0x573FE73A },
+        { "Cleaver", 0xD5B28DE0 },
+        { "Club Hammer", 0x92B24A47 },
+        { "Combat Knife", 0x4969611C },
+        { "Crowbar", 0xD39BACD9 },
+        { "Diving Knife", 0xEC26DA4A },
+        { "EDC Knife", 0xBB98E9A9 },
+        { "Fillet Knife", 0x1F1A340C },
+        { "Hunting Knife", 0x6B992EEE },
+        { "Machete", 0xED6E6008 },
+        { "Mallet", 0x72E7B75C },
+        { "Pipe", 0x2EDAFB4B },
+        { "Pipe Wrench (Wrench) 1", 0xDC972F17 },
+        { "Pipe Wrench (Wrench) 2", 0x2ADA4BA0 },
+        { "Pool Cue", 0x25DCBACC },
+        { "Shovel (01a)", 0xFB1F3128 },
+        { "Shovel (02a) 1", 0x57DF654F },
+        { "Shovel (02a) 2", 0xCD41EFD4 },
+        { "Sledgehammer", 0x027DF103 },
+        { "Spade", 0x44B3E022 },
+        { "Survival Knife", 0xA17B7528 },
+        { "Switchblade", 0x3DEF9F33 },
+        { "Torque Wrench", 0xC64CC482 },
+        { "Vegetable Knife", 0x8A545EC9 },
+        { "Wrench", 0x6531E559 },
+    } },
+    { title = "Tools", gun = false, count = 1, list = {
+        { "Binoculars (default)", 0x9B1C613C },
+        { "Binoculars (hightech)", 0xA120AF7B },
+        { "Camera", 0xA6023444 },
+        { "Flashlight", 0xEBA4BBDE },
+        { "Gas Can", 0xA2FB1CAE },
+        { "Metal Detector", 0xD17E2826 },
+    } },
+    { title = "Sports", gun = false, count = 1, list = {
+        { "Basketball", 0x665A20B5 },
+        { "Fishing Rod", 0xCCCA787D },
+        { "Football", 0x300AEA9F },
+        { "Golf Club (Driver)", 0x0208AC5F },
+        { "Golf Club (Iron)", 0x2B14D923 },
+        { "Golf Club (Putter)", 0x1D1EABBB },
+        { "Golf Club (Wedge)", 0x6D3C24F6 },
+        { "Tennis Racket", 0x7B806ACE },
+        { "Volleyball", 0xC35C9BF1 },
+        { "Wheee Disc", 0x48281305 },
+    } },
+    { title = "Other", gun = false, count = 1, list = {
+        { "Easter Egg", 0xB77A8708 },
+        { "Girardi ES18 Pistol", 0xB46F4EFE },
+        { "Golf Club", 0x74FBF8D2 },
+        { "Mini Football", 0x9BFBEA47 },
+        { "Wrench", 0x535741A4 },
+    } },
+}
+
+local WEATHER = {
+    { "Automatic" }, { "Extra sunny", "extrasunny" }, { "Clear", "clear" }, { "Clouds", "clouds" },
+    { "Overcast", "overcast" }, { "Rain", "rain" }, { "Thunderstorm", "thunderstorm" }, { "Hurricane", "hurricane" },
+    { "Fog", "foggy" }, { "Snow", "snow" },
+}
+local SPEED = { { "Normal", 1 }, { "75%", 0.75 }, { "50%", 0.5 }, { "25%", 0.25 } }
+local CROWD = { { "Normal", 1 }, { "Half", 0.5 }, { "Few", 0.2 }, { "None", 0 } }
+
+local call = vise.native.call
+local ped, last_ped, last_car = nil, nil, nil
+local on = {}                    -- the switches that are on, by name
+local gives, giving = {}, nil    -- weapon rows waiting; the one the game was asked for
+local give_row = nil             -- the "give all" row that shows the progress
+local warp, back = nil, nil      -- the teleport in progress; where the last one started
+local weather, weather_left = nil, nil
+local traffic, people = 1, 1
+local refresh_left = 0
+local page
+
+-- Says it on the row that was pressed, or as the game's own tip when no row was.
+local function say(text, row)
+    vise.log(NAME .. ": " .. (row and row.label .. ": " or "") .. text)
+    if row then row.badge = text else UI.notify(text) end
+end
+
+-- Switches ----------------------------------------------------------------------------------------
+
+local PED = {
+    god = function(p, v) pcall(call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", p, v) end,
+    stamina = function(p, v) H.set_infinite_stamina(p, v) end,
+    seatbelt = function(p, v) H.set_seatbelt(p, v) end,
+    ammo = function(p, v)
+        H.set_infinite_ammo_all(p, v)
+        H.set_infinite_ammo_clip(p, v)
+    end,
+    never_wanted = function(p, v)
+        pcall(call, "PLAYER::SET_MAX_WANTED_LEVEL", "i32->", v and 0 or 6)
+        pcall(call, "PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", p, v)
+        if v then H.clear_wanted_level(p) end
+    end,
+    clock = function(_, v) pcall(call, "CLOCK::PAUSE_CLOCK", "b->", v) end,
+}
+local CAR = {
+    car_god = function(c, v)
+        pcall(call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", c, v)
+        pcall(call, "VEHICLE::SET_VEHICLE_TYRES_CAN_BURST", "h,b->", c, not v)
+    end,
+    fuel = function(c, v) H.set_min_petrol_level_fraction(c, v and 1 or 0) end,
+    nitrous = function(c, v) if v and H.has_nitrous(c) then H.set_nitrous_level(c, 1) end end,
+}
+
+-- Another character, a respawn or another car: puts the switches on the new one, takes them off the one left behind.
+local function follow(set, now, before)
+    for name, fn in pairs(set) do
+        if on[name] then
+            if before and before ~= now and H.entity_exists(before) then fn(before, false) end
+            if now then fn(now, true) end
+        end
+    end
+end
+
+local function set_switch(name, v)
+    if v then
+        on[name], refresh_left = true, 0
+        return
+    end
+    on[name] = nil
+    if PED[name] and last_ped then PED[name](last_ped, false) end
+    if CAR[name] and last_car and H.entity_exists(last_car) then CAR[name](last_car, false) end
+end
+
+-- Player ------------------------------------------------------------------------------------------
+
+local function heal(row)
+    local ok, max = pcall(call, "ENTITY::GET_ENTITY_MAX_HEALTH", "h,b->i32", ped, false)
+    if not ok or max < 1 then return say("No answer", row) end
+    H.set_entity_health(ped, max)
+    say("Healed", row)
+end
+
+local function armour(row)
+    H.set_ped_armour_all_zones(ped, 100)
+    local _, total = H.get_ped_total_armour(ped)
+    say(total > 0 and "Full" or "Put a vest on first", row)
+end
+
+-- A base rank, or nil when the value read is not a sane one. Then nothing may be written either.
+local function get_rank(attr)
+    local ok, rank = pcall(call, "ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, attr)
+    return ok and rank >= 1 and rank <= 1000 and rank or nil
+end
+
+local function set_rank(attr, v)
+    if get_rank(attr) then pcall(call, "ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, attr, v) end
+end
+
+local function add_wallet(amount, row)
+    local ok, balance = pcall(call, "VISE::_ADD_CASH", "u32,i64->i64", H.CURRENCY_HASHES.PATHSET_PLAYER_CURRENCY, amount)
+    say(ok and balance >= 0 and string.format("$%d now", balance) or "Not ready", row)
+end
+
+local function add_bank(amount, row)
+    local ok, credited = H.credit_bank_account(amount)
+    say(ok and (credited > 0 and string.format("$%d added", credited) or "The bank is full") or "Not ready", row)
+end
+
+-- Weapons -----------------------------------------------------------------------------------------
+
+local function has_weapon(hash)
+    local ok, got = pcall(call, "WEAPON::HAS_PED_GOT_WEAPON", "h,u32,i32,b->b", ped, hash, 0, false)
+    return ok and got == true
+end
+
+local function give_all(lists, row)
+    if #gives > 0 then
+        gives, give_row = {}, nil
+        return say("Stopped", row)
+    end
+    for _, list in ipairs(lists) do
+        for _, r in ipairs(list.rows) do
+            if r.weapon then table.insert(gives, r) end
+        end
+    end
+    give_row = row
+end
+
+-- One weapon at a time: the game hands it over a few frames after the request.
+local function step_gives(dt)
+    if giving then
+        giving.left = giving.left - dt
+        local got = has_weapon(giving.row.weapon.hash)
+        if not got and giving.left > 0 then return end
+        say(got and "Owned" or "Not given", giving.row)
+        giving = nil
+    end
+    local r = table.remove(gives, 1)
+    if give_row then give_row.badge = r and (#gives + 1) .. " left" or "Done" end
+    if not r then
+        give_row = nil
+        return
+    end
+    local w = r.weapon
+    if w.count == 1 and has_weapon(w.hash) then
+        r.badge = "Owned"
+        return
+    end
+    local inv = H.get_inventory_id_from_ped(ped)
+    if inv then H.set_longarm_carry_limit(inv, 50) end
+    -- fit 0: equip only if there is room. The default (2) deletes the weapon it replaces.
+    local ok, taken = pcall(call, "VISE::_GIVE_ITEM_TO_PED", "h,u32,i32,i32->i32", ped, w.hash, w.count, 0)
+    if not ok or taken ~= 1 then return say("Refused", r) end
+    giving = { row = r, left = 2 }
+end
+
+-- Teleport ----------------------------------------------------------------------------------------
+-- The player stays frozen in place while the destination loads, and moves only once there is ground.
+
+local function here()
+    local entity = H.current_vehicle(ped) or ped
+    local ok, x, y, z = H.entity_coords(entity)
+    if not ok then return nil end
+    local _, heading = H.entity_heading(entity)
+    return { x = x, y = y, z = z, heading = heading, exact = true }
+end
+
+local function end_warp(text)
+    if H.entity_exists(warp.entity) then
+        pcall(call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", warp.entity, false)
+    end
+    H.load_scene_stop()
+    pcall(call, "STREAMING::CLEAR_FOCUS", "->")
+    warp = nil
+    if text then say(text) end
+end
+
+local function start_warp(to, row)
+    if warp then return end
+    if H.is_player_switch_in_progress() then return say("Wait for the switch", row) end
+    UI.close_all()
+    warp = { entity = H.current_vehicle(ped) or ped, to = to, from = here(), time = 0, ready = 0 }
+    pcall(call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", warp.entity, true)
+    pcall(call, "STREAMING::SET_FOCUS_POS_AND_VEL", "v3,v3->", to.x, to.y, to.z, 0, 0, 0)
+    if H.is_load_scene_active() then H.load_scene_stop() end
+    warp.scene = H.load_scene_start_sphere(to.x, to.y, to.z, 60, 0)
+    say("Loading the destination")
+end
+
+local function warp_to_waypoint(row)
+    local ok, x, y, z = H.get_waypoint_coords()
+    if not ok then return say("Set a waypoint first", row) end
+    local ok_h, height = pcall(call, "PATH::GET_APPROX_HEIGHT_FOR_POINT", "f32,f32->f32", x, y)
+    if ok_h and height > -150 and height < 2000 then z = height end
+    start_warp({ x = x, y = y, z = z }, row)
+end
+
+local function step_warp(dt)
+    if not H.entity_exists(warp.entity) then return end_warp("Teleport cancelled") end
+    local to = warp.to
+    warp.time = warp.time + dt
+    pcall(call, "STREAMING::REQUEST_COLLISION_AT_COORD", "v3->", to.x, to.y, to.z)
+    local ok, loaded = pcall(call, "ENTITY::HAS_COLLISION_LOADED_AROUND_POSITION", "v3->b", to.x, to.y, to.z)
+    local ready = ok and loaded == true and (not warp.scene or H.is_load_scene_loaded())
+    warp.ready = ready and warp.ready + 1 or 0
+    local late = warp.time >= STREAM_TIMEOUT_S
+    if warp.ready < 3 and not late then return end
+    local ground, found = Nav.resolve_ground_z(to.x, to.y, to.z, to.z)
+    if found or (to.exact and not late) then
+        -- ponytail: anything below sea level counts as open water, so you land on the surface.
+        local z = to.exact and to.z + 0.3 or math.max(ground, 0) + 1
+        back = warp.from
+        H.teleport_entity(warp.entity, to.x, to.y, z, to.heading)
+        end_warp("Teleported")
+    elseif late then
+        end_warp("No ground found there. You were not moved.")
+    end
+end
+
+-- Saved places: one line of text each in VISE's own storage.
+
+local function load_place(i)
+    local text = vise.storage.get("place" .. i)
+    if type(text) ~= "string" then return nil end
+    local x, y, z, heading = text:match("^(%S+) (%S+) (%S+) (%S+)$")
+    x, y, z, heading = tonumber(x), tonumber(y), tonumber(z), tonumber(heading)
+    return x and y and z and heading and { x = x, y = y, z = z, heading = heading, exact = true } or nil
+end
+
+-- "3.0 km north-east": how far, and which way on the map.
+local function way(from, to)
+    local x, y = to.x - from.x, to.y - from.y
+    local d = math.sqrt(x * x + y * y)
+    if d < 20 then return "Here" end
+    -- tan 22.5 degrees splits the circle into eight equal parts
+    local ns = math.abs(y) > math.abs(x) * 0.4142 and (y > 0 and "north" or "south") or nil
+    local ew = math.abs(x) > math.abs(y) * 0.4142 and (x > 0 and "east" or "west") or nil
+    return (d < 1000 and string.format("%.0f m ", d) or string.format("%.1f km ", d / 1000)) ..
+        (ns and ew and ns .. "-" .. ew or ns or ew)
+end
+
+local function show_place(r, pos)
+    local p = load_place(r.place)
+    r.badge = p and (pos and way(pos, p) or "Saved") or "Empty"
+end
+
+local function save_place(r)
+    local p = ped and here()
+    if not p then return say("Not ready", r) end
+    vise.storage.set("place" .. r.place, string.format("%.2f %.2f %.2f %.4f", p.x, p.y, p.z, p.heading))
+    say("Saved", r)
+end
+
+local function use_place(r)
+    local p = load_place(r.place)
+    if p then start_warp(p, r) else save_place(r) end
+end
+
+-- F or Y saves over a place, Space or X empties it. Both ask first when something would be lost.
+local function place_key(_, action, r)
+    if not r or not r.place then return end
+    local used = load_place(r.place)
+    if action == "extra" and not used then return save_place(r) end
+    if not used then return end
+    local save = action == "extra"
+    UI.confirm(save and "Replace this place?" or "Empty this place?", r.label, function(yes)
+        if not yes then return end
+        if save then return save_place(r) end
+        vise.storage.set("place" .. r.place, "")
+        show_place(r)
+    end)
+end
+
+-- Menu --------------------------------------------------------------------------------------------
+
+local function action(label, fn, desc)
+    return UI.action(label, function(_, r)
+        if ped then fn(r) else say("Not in the game yet", r) end
+    end, { desc = desc })
+end
+
+local function switch(label, name, desc)
+    return UI.toggle(label, false, function(v) set_switch(name, v) end, { id = name, desc = desc })
+end
+
+local function choice(label, options, fn, desc)
+    local names = {}
+    for i, o in ipairs(options) do names[i] = o[1] end
+    return UI.choice(label, names, 1, function(_, i) fn(options[i][2]) end, { desc = desc })
+end
+
+local function rank(label, attr, id)
+    return UI.slider(label, { id = id, min = 10, max = 500, step = 10, value = 100,
+        desc = "Goes into your save. 100 is a normal start value." }, function(v) if ped then set_rank(attr, v) end end)
+end
+
+local refresh
+page = UI.page({ title = NAME, tabs = {}, on_open = function() refresh() end, on_key = place_key })
+
+local player = page:add_tab({ name = "Player", rows = {
+    switch("God Mode", "god", "Nothing hurts you. It follows you from Jason to Lucia and back."),
+    switch("Infinite Stamina", "stamina", "Run, swim and climb without getting tired."),
+    action("Heal", heal, "Fills your health."),
+    action("Fill Armour", armour, "Fills the vest you wear. Without a vest there is nothing to fill."),
+    UI.header("Limits"),
+    rank("Maximum Health", ATTR_MAX_HEALTH, "health"),
+    rank("Maximum Stamina", ATTR_MAX_STAMINA, "stamina_max"),
+    UI.header("Money"),
+    action("Wallet + $10,000", function(r) add_wallet(10000, r) end, "Cash in your pocket. Goes into your save."),
+    action("Wallet + $100,000", function(r) add_wallet(100000, r) end, "Cash in your pocket. Goes into your save."),
+    action("Bank + $100,000", function(r) add_bank(100000, r) end, "Money on your bank account. Goes into your save."),
+} })
+
+local gun_lists = {}
+local weapon_rows = {
+    switch("Infinite Ammo", "ammo", "Ammo never runs out and you never reload."),
+    action("Give All Guns", function(r) give_all(gun_lists, r) end,
+        "Every gun, one after another. Press again to stop. You keep the weapons you have."),
+    UI.header("One by One"),
+}
+for _, g in ipairs(GROUPS) do
+    local list
+    local rows = { action("Give All of These", function(r) give_all({ list }, r) end, "Press again to stop.") }
+    for _, w in ipairs(g.list) do
+        local row = action(w[1], function(r) table.insert(gives, r) end,
+            g.count > 1 and "Gives " .. g.count .. "." or "Adds it to your weapons.")
+        row.weapon = { hash = w[2], count = g.count }
+        table.insert(rows, row)
+    end
+    local sub = UI.page({ title = g.title, tabs = {}, on_open = function()
+        for _, r in ipairs(list.rows) do
+            if r.weapon then r.badge = ped and has_weapon(r.weapon.hash) and "Owned" or nil end
+        end
+    end })
+    list = sub:add_tab({ name = g.title, rows = rows })
+    if g.gun then table.insert(gun_lists, list) end
+    table.insert(weapon_rows, UI.submenu(g.title, sub, { desc = #g.list .. " to choose from." }))
+end
+page:add_tab({ name = "Weapons", rows = weapon_rows })
+
+local police
+police = page:add_tab({ name = "Police", rows = {
+    switch("Never Wanted", "never_wanted", "The police ignore you, whatever you do."),
+    UI.slider("Wanted Level", { id = "stars", min = 0, max = 6, step = 1, value = 0,
+        desc = "Choosing stars switches Never Wanted off." }, function(v)
+        if not ped then return end
+        if v == 0 then return H.clear_wanted_level(ped) end
+        if on.never_wanted then
+            set_switch("never_wanted", false)
+            police:set_value("never_wanted", false)
+        end
+        H.set_wanted_level(ped, v)
+    end),
+    action("Clear Wanted Level", function(r)
+        H.clear_wanted_level(ped)
+        police:set_value("stars", 0)
+        say("Cleared", r)
+    end, "**" .. KEY_CLEAR_WANTED .. "** does the same without the menu."),
+} })
+
+page:add_tab({ name = "Vehicle", rows = {
+    action("Repair and Clean", function(r)
+        local car = H.current_vehicle(ped)
+        say(car and H.repair_vehicle(car) and "Like new" or "Get in a vehicle first", r)
+    end, "Fixes damage, washes off dirt and starts the engine."),
+    action("Turn Upright", function(r)
+        local car = H.current_vehicle(ped)
+        local ok, placed = false, false
+        if car then
+            ok, placed = pcall(call, "VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", car, true, 0, true)
+        end
+        say(car and (ok and placed and "Upright" or "No room here") or "Get in a vehicle first", r)
+    end, "Puts the vehicle back on its wheels."),
+    UI.header("While You Drive"),
+    switch("Indestructible", "car_god", "No damage and no flat tyres for the vehicle you are in. Ends when you get out."),
+    switch("Endless Fuel", "fuel", "The tank of the vehicle you are in stays full."),
+    switch("Endless Nitrous", "nitrous", "Refills itself. Only for vehicles that have nitrous."),
+    switch("Seatbelt", "seatbelt", "You never fly through the windscreen."),
+} })
+
+local place_rows = {
+    action("To the Waypoint", warp_to_waypoint,
+        "Takes the vehicle you are in along. **" .. KEY_TELEPORT .. "** does the same without the menu."),
+    action("Back Again", function(r)
+        if back then start_warp(back, r) else say("No teleport yet", r) end
+    end, "To where you were before the last teleport."),
+    UI.header("Saved Places"),
+}
+for i = 1, PLACES do
+    local row = action("Place " .. i, use_place,
+        "An empty place saves where you stand. A saved one takes you there, with the vehicle you are in. It shows how far away it is.")
+    row.place = i
+    table.insert(place_rows, row)
+end
+local places = page:add_tab({ name = "Teleport", rows = place_rows })
+
+local world = page:add_tab({ name = "World", rows = {
+    UI.slider("Time of Day", { id = "hour", min = 0, max = 23, step = 1, value = 12, format = "%d:00",
+        desc = "Sets the game's clock." }, function(v) if ped then H.set_clock(v, 0, 0) end end),
+    switch("Stop the Clock", "clock", "The time stays as it is."),
+    choice("Weather", WEATHER, function(v) weather, weather_left = v, 0.6 end,
+        "Automatic gives the weather back to the game."),
+    choice("Game Speed", SPEED, H.set_time_scale, "Slow motion for everything."),
+    UI.header("How Busy It Is"),
+    choice("Traffic", CROWD, function(v) traffic = v end, "Fewer cars also help the frame rate. Some missions may need traffic."),
+    choice("People", CROWD, function(v) people = v end, "Fewer people also help the frame rate. Some missions may need them."),
+} })
+
+local function help(label, body, badge) return UI.action(label, nil, { badge = badge, detail = { body = body } }) end
+
+page:add_tab({ name = "Help", rows = {
+    help("About Flamingo",
+        "A light trainer for story mode that looks and feels like the game's own menus.\n\n" ..
+        "It gives you weapons, health and money, handles the police, looks after your car, takes you anywhere on the map " ..
+        "and sets the time and the weather. It never touches models, outfits or looks.\n\nMade by **BlackPaw21**", VERSION),
+    help("Using the Menu",
+        "Move with the arrows or the D-pad. Q and E, or LB and RB, change the tab.\n\n" ..
+        "Enter or A chooses. Left and right change a value. Backspace or B goes back.\n\n" ..
+        "The right side explains the row you are on. The answer to what you chose shows on the row itself.\n\n" ..
+        "The game goes on while the menu is open, so find a quiet spot first."),
+    help("Keys Without the Menu",
+        "**" .. KEY_MENU .. "** or LB + D-pad right opens and closes the menu.\n**" .. KEY_TELEPORT ..
+        "** teleports to the waypoint on your map.\n**" .. KEY_CLEAR_WANTED .. "** clears the wanted level.\n\n" ..
+        "To change them, open flamingo.luau in a text editor. They are near the top."),
+    help("Getting Weapons",
+        "Give All Guns hands you every gun, one after another. Or pick a group and choose single weapons.\n\n" ..
+        "Weapons you have show Owned. Choosing a thrown weapon again gives more of it.\n\n" ..
+        "You never lose a weapon you carry."),
+    help("Teleporting",
+        "Set a waypoint on the map and choose To the Waypoint. You stand still until the place has loaded, then you are there. " ..
+        "Your vehicle comes along.\n\n" ..
+        "Saved Places: choose an empty one to save where you stand, choose it later to go back. " ..
+        "Space or X empties it, F or Y saves over it.\n\nBack Again undoes the last teleport."),
+    help("What Stays",
+        "Weapons, money and the two limits go into your save. Keep a copy of it.\n\n" ..
+        "Saved places stay too.\n\nEvery switch, the weather and the game speed end with the game."),
+    help("If Something Is Wrong",
+        "**No** **ground** **found:** the map did not load in time. Try again, or put the waypoint on a road.\n\n" ..
+        "**Refused:** the game does not take that weapon now, for example in a mission.\n\n" ..
+        "**A** **mission** **is** **stuck:** set Traffic, People, Weather and Game Speed back to the first choice.\n\n" ..
+        "Report problems on github.com/BlackPaw21/Flamingo"),
+    help("Thanks",
+        "**VISE** runs it and draws the menu.\n**ViceHook** has the weapon list."),
+} })
+
+-- What the game says now, each time the menu opens.
+refresh = function()
+    for _, tab in ipairs(page.tabs) do
+        for _, r in ipairs(tab.list.rows) do
+            if r.kind == "action" and not r.detail and r ~= give_row then r.badge = nil end
+        end
+    end
+    local pos = ped and here()
+    for _, r in ipairs(places.rows) do
+        if r.place then show_place(r, pos) end
+    end
+    if not ped then return end
+    for id, attr in pairs({ health = ATTR_MAX_HEALTH, stamina_max = ATTR_MAX_STAMINA }) do
+        local v = get_rank(attr)
+        player:get(id).disabled = v == nil
+        if v then player:set_value(id, v) end
+    end
+    local ok, stars = H.get_wanted_level(ped)
+    if ok then police:set_value("stars", stars) end
+    local ok_c, hour = H.get_clock()
+    if ok_c then world:set_value("hour", hour) end
+end
+
+UI.open_with(page, { key = KEY_MENU, pad = PAD_MENU })
+
+-- Game --------------------------------------------------------------------------------------------
+
+local PLACE_HINTS = { { "extra", "Save Here" }, { "alt", "Empty" } }
+
+vise.on_tick(function(dt)
+    ped = H.player_ped()
+    local r = page:list():current()
+    page.extra_hints = r and r.place and PLACE_HINTS or nil
+    UI.tick(dt)
+    if not ped then return end
+
+    if vise.input.just_pressed(KEY_TELEPORT) then warp_to_waypoint() end
+    if vise.input.just_pressed(KEY_CLEAR_WANTED) then
+        H.clear_wanted_level(ped)
+        say("Wanted level cleared")
+    end
+
+    refresh_left = refresh_left - dt
+    if refresh_left <= 0 or ped ~= last_ped then
+        refresh_left = 0.5
+        local car = H.current_vehicle(ped)
+        follow(PED, ped, last_ped)
+        follow(CAR, car, last_car)
+        last_ped, last_car = ped, car
+    end
+    -- Waits until you stop on one, so passing Hurricane on the way to Fog starts no storm.
+    if weather_left then
+        weather_left = weather_left - dt
+        if weather_left <= 0 then
+            weather_left = nil
+            H.set_weather(weather, 3)
+        end
+    end
+    -- The game forgets these after every frame.
+    if traffic < 1 then
+        H.set_vehicle_density_this_frame(traffic)
+        H.set_random_vehicle_density_this_frame(traffic)
+        H.set_parked_vehicle_density_this_frame(traffic)
+    end
+    if people < 1 then
+        H.set_ped_density_this_frame(people)
+        H.set_scenario_ped_density_this_frame(people)
+    end
+    if warp then step_warp(dt) end
+    step_gives(dt)
+end)
+
+-- The helpers put the weather and the game speed back by themselves.
+vise.on_unload(function()
+    if not vise.native.available() then return end
+    if warp then end_warp() end
+    follow(PED, nil, last_ped)
+    follow(CAR, nil, last_car)
+end)
+
+vise.log(NAME .. " " .. VERSION .. ": loaded")
+
+-- ViceHook's licence, for the weapon list:
+--
+-- MIT License
+--
+-- Copyright (c) 2026 Ethan Aldrich
+--
+-- Permission is hereby granted, free of charge, to any person obtaining a copy
+-- of this software and associated documentation files (the "Software"), to deal
+-- in the Software without restriction, including without limitation the rights
+-- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+-- copies of the Software, and to permit persons to whom the Software is
+-- furnished to do so, subject to the following conditions:
+--
+-- The above copyright notice and this permission notice shall be included in all
+-- copies or substantial portions of the Software.
+--
+-- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+-- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+-- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+-- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+-- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+-- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+-- SOFTWARE.
