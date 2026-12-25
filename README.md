@@ -14,7 +14,7 @@ a picture. It stays small on purpose, and it never touches models, outfits or lo
 |---|---|
 | **Player** | God mode, infinite stamina, heal, fill armour, maximum health and stamina, money for the wallet and the bank |
 | **Weapons** | 117 weapons, throwables, tools and sports items in 15 groups, one by one or all guns at once; infinite ammo. Shows which ones you own |
-| **Police** | Never wanted, any wanted level from 0 to 6 stars, clear the wanted level |
+| **Police** | Never wanted, any wanted level from 0 to 6 stars, clear the wanted level and the heat |
 | **Vehicle** | Repair and clean, turn upright, indestructible, endless fuel, endless nitrous, seatbelt |
 | **Teleport** | To your waypoint, back again, and 8 places you save yourself. Your vehicle comes along |
 | **World** | Time of day, stop the clock, weather, slow motion, fewer cars and people |
@@ -47,9 +47,9 @@ To remove it, delete that file.
 2. Press **F12**, or **LB + D-pad right** on a controller. The menu opens.
 3. Pick a tab, go to an option and read on the right what it does.
 4. Choose it. The answer shows on the same line, for example "Healed", "Owned" or "Get in a vehicle first".
-5. Press **F12** again, or go back, to close the menu.
+5. Press **F12** again, **Escape** or **Start** to close the menu.
 
-The game keeps running while the menu is open, so find a quiet spot first.
+The game waits while the menu is open: time all but stops, and goes on when you close it.
 
 ### In the menu
 
@@ -60,6 +60,7 @@ The game keeps running while the menu is open, so find a quiet spot first.
 | Choose, or switch on and off | Enter | A |
 | Change a value | Left and right | D-pad left and right |
 | Back | Backspace | B |
+| Close the menu | Escape or F12 | Start |
 | Save over a place | F | Y |
 | Empty a place | Space | X |
 
@@ -68,7 +69,7 @@ The game keeps running while the menu is open, so find a quiet spot first.
 | Key | Does |
 |---|---|
 | F1 | Teleports to the waypoint on your map |
-| F3 | Clears the wanted level |
+| F3 | Clears the wanted level and the heat |
 
 ### Step by step
 
@@ -104,10 +105,13 @@ An update of Flamingo brings the normal keys back.
 
 Something else? [Open an issue](../../issues) and say what you chose and what happened.
 
-## State of version 1.0.0
+## State of version 1.0.1
 
-This is the first release. Its logic is tested with a simulated game (`test_flamingo.lua`), and VISE's own checker accepts every call it makes.
-**The new menu has not been tested in the running game yet.** Copy your save before you try it, and please report what does not work.
+New: the game waits while the menu is open, Escape closes the menu instead of opening the pause menu on top of it, and clearing the wanted
+level also clears the heat.
+
+The logic is tested with a simulated game (`test_flamingo.lua`), and VISE's own checker accepts every call it makes.
+**These three changes have not been tested in the running game yet.** Copy your save before you try them, and please report what does not work.
 
 ## For developers
 

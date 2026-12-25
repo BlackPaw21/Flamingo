@@ -1,10 +1,10 @@
 -- Offline check for flamingo.luau: a fake VISE API, menu and game, no real game needed.
 -- Run from this folder:  lua test_flamingo.lua
 local in_tick, tick, unload = false
-local keys, store, tips = {}, {}, {}
+local keys, down, store, tips = {}, {}, {}, {}
 local game = { ped = "ped1", health = 40, wanted = 3, ranks = { [30] = 100, [31] = 100 }, owned = {}, given = {},
     ground = 25, loaded = true, waypoint = true, accept = 1, invincible = {}, frozen = {}, max_wanted = 6,
-    burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true }
+    burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {} }
 
 local function native(fn) return function(...) assert(in_tick, "native call outside the tick") return fn(...) end end
 
@@ -15,6 +15,12 @@ local natives = {
     ["ENTITY::HAS_COLLISION_LOADED_AROUND_POSITION"] = function() return game.loaded end,
     ["PLAYER::SET_MAX_WANTED_LEVEL"] = function(n) game.max_wanted = n end,
     ["PLAYER::SET_POLICE_IGNORE_PLAYER"] = function() end,
+    ["LAW::_CLEAR_CRIME_RECORD_FOR_PED"] = function(p) game.heat[p .. " record"] = nil end,
+    ["LAW::_ABSOLVE_PED_CRIMES"] = function(p, _, who) assert(#who == 16) game.heat[p .. " crimes"] = nil end,
+    ["LAW::_ABSOLVE_PED_FROM_WITNESSES"] = function(p) game.heat[p .. " witnesses"] = nil end,
+    ["LAW::_ABSOLVE_PED_RECOGNITION"] = function(p, _, who) assert(#who == 16) game.heat[p .. " face"] = nil end,
+    ["VEHICLE::SET_VEHICLE_IS_WANTED"] = function(c, on) game.heat[c] = on or nil end,
+    ["PAD::DISABLE_CONTROL_ACTION"] = function(pad, control) game.blocked[pad .. ":" .. control] = true end,
     ["ATTRIBUTE::GET_ATTRIBUTE_RANK"] = function(_, a) return game.ranks[a] end,
     ["ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK"] = function(_, a, v) game.ranks[a] = v end,
     ["WEAPON::HAS_PED_GOT_WEAPON"] = function(_, h) return game.owned[h] == true end,
@@ -118,6 +124,7 @@ function UI.confirm(_, _, fn) game.asked = true fn(answer) end
 function UI.open_with(p, o) menu = p assert(o.key == "F12") end
 function UI.notify(t) table.insert(tips, t) end
 function UI.tick() assert(in_tick) end
+function UI.busy() return open_page ~= nil end
 
 package.preload.vise_helpers = function() return H end
 package.preload.ui_kit = function() return UI end
@@ -131,7 +138,11 @@ end
 vise = {
     log = function() end,
     native = { call = call, available = function() return true end },
-    input = { just_pressed = function(k) local hit = keys[k] keys[k] = nil return hit == true end },
+    input = {
+        just_pressed = function(k) local hit = keys[k] keys[k] = nil return hit == true end,
+        is_down = function(k) return down[k] == true end,
+        pad_is_down = function(k) return down["pad " .. k] == true end,
+    },
     storage = { get = function(k) return store[k] end, set = function(k, v) store[k] = v end },
     on_tick = function(f) tick = f end,
     on_unload = function(f) unload = f end,
@@ -166,6 +177,10 @@ local function set(label, v)
         inside(function() r.on_change(v, list, r) end)
     end
     run(0.1)
+end
+local function heat_up(...)
+    game.heat = {}
+    for _, what in ipairs({ ... }) do game.heat[what] = true end
 end
 local function key(k, seconds) keys[k] = true run(seconds or 0.1) end
 
@@ -208,6 +223,23 @@ set("Never Wanted", true) assert(game.max_wanted == 0 and game.wanted == 0)
 set("Wanted Level", 2) assert(game.max_wanted == 6 and game.wanted == 2, "asking for stars must lift never wanted")
 assert(find("Never Wanted").value == false) run(1) assert(game.wanted == 2)
 key("F3") assert(game.wanted == 0 and tips[#tips]:find("cleared"))
+-- The heat goes with the stars, on every way to clear them
+local ways = {
+    f3 = function() key("F3") end,
+    row = function() press("Clear Wanted Level") end,
+    slider = function() set("Wanted Level", 0) end,
+    never = function() set("Never Wanted", true) end,
+}
+game.vehicle = "car"
+for name, clear in pairs(ways) do
+    game.wanted = 3
+    heat_up("ped2 record", "ped2 crimes", "ped2 witnesses", "ped2 face", "car")
+    clear()
+    assert(game.wanted == 0 and next(game.heat) == nil, name .. " leaves heat: " .. tostring(next(game.heat)))
+end
+set("Never Wanted", false)
+game.vehicle = nil run(1)
+heat_up("ped2 face") key("F3") assert(next(game.heat) == nil, "on foot too")
 
 -- Weapons
 inside(function() local g, l = find("Give All Guns") g.on_select(l, g) end) run(0.1)
@@ -249,7 +281,26 @@ set("Stop the Clock", false) assert(game.clock_stopped == false)
 set("Weather", "Rain") set("Weather", "Hurricane") set("Weather", "Fog") run(1)
 assert(game.weather == "foggy" and game.weather_calls == 1, "only the one you stop on")
 set("Weather", "Automatic") run(1) assert(game.weather == nil and game.weather_calls == 2)
-set("Game Speed", "50%") assert(game.speed == 0.5)
+
+-- The menu holds the game, and Escape or Start closes it without the pause menu
+local function pause_blocked()
+    game.blocked = {} run(1 / 30)
+    return game.blocked["0:" .. 0xD82E0BD2] and game.blocked["2:" .. 0xD82E0BD2] and game.blocked["2:" .. 0x4A903C11]
+end
+UI.close_all() run(1) assert(game.speed == 1 and not pause_blocked(), "nothing is held without the menu")
+for _, k in ipairs({ "ESCAPE", "pad START" }) do
+    open() run(0.1) assert(game.speed == 0.01 and pause_blocked())
+    down[k] = true run(0.1) assert(open_page == nil and game.speed == 1, k .. " closes the menu")
+    run(3) assert(pause_blocked(), "still blocked while it is held")
+    down[k] = nil run(0.1) assert(pause_blocked()) run(1) assert(not pause_blocked())
+    down[k] = true run(0.1) assert(not pause_blocked(), "without the menu it is the game's key") down[k] = nil
+end
+open() run(0.1)
+set("Game Speed", "50%") assert(game.speed == 0.01, "the choice waits for the menu to close")
+UI.close_all() run(0.1) assert(game.speed == 0.5)
+open() run(0.1) game.ped = nil run(0.1) assert(game.speed == 0.5, "never holds a game that is loading")
+game.ped = "ped2" run(0.1) assert(game.speed == 0.01)
+UI.close_all() run(1)
 assert(game.density.cars == nil, "normal traffic is left alone")
 set("Traffic", "None") set("People", "Half")
 assert(game.density.cars == 0 and game.density.parked == 0 and game.density.people == 0.5)

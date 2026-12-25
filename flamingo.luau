@@ -1,19 +1,23 @@
--- Flamingo 1.0.0, a light story-mode trainer for GTA VI (build 1.0.2.1), in the look of the game's own menus.
+-- Flamingo 1.0.1, a light story-mode trainer for GTA VI (build 1.0.2.1), in the look of the game's own menus.
 -- https://github.com/BlackPaw21/Flamingo, MIT License, copyright (c) 2026 BlackPaw21
 --
 -- Install: put this file into the scripts folder of the runner that has VISE 0.9.10 or newer. Mangrove does it for you.
 -- Use: load your story, then press F12 (controller: LB + D-pad right). The menu's Help tab explains the rest.
--- F1 teleports to the waypoint, F3 clears the wanted level. The keys can be changed a few lines down.
+-- F1 teleports to the waypoint, F3 clears the wanted level and the heat. The keys can be changed a few lines down.
 -- It never changes models, outfits or looks.
 --
 -- Kept to syntax plain Lua 5.4 also accepts, so test_flamingo.lua can run it without the game.
 -- The UI kit runs the menu inside our own tick, so its rows may call the game directly.
 
-local NAME, VERSION = "Flamingo", "1.0.0"
+local NAME, VERSION = "Flamingo", "1.0.1"
 local KEY_MENU, KEY_TELEPORT, KEY_CLEAR_WANTED = "F12", "F1", "F3"
 local PAD_MENU = { "LB", "DPAD_RIGHT" }
 local STREAM_TIMEOUT_S = 12      -- the game may sit on a slow disk: allow a slow load
 local PLACES = 8
+-- The game's speed while the menu is open. Never 0 and never SET_GAME_PAUSED: both can stop the scripts, and this menu with them.
+local MENU_SPEED = 0.01
+local PAUSE_CONTROLS = { 0xD82E0BD2, 0x4A903C11 }    -- INPUT_FRONTEND_PAUSE and INPUT_FRONTEND_PAUSE_ALTERNATE
+local NOBODY = string.rep("\0", 16)                  -- an empty handle
 local ATTR_MAX_HEALTH, ATTR_MAX_STAMINA = 30, 31
 
 local H = require("vise_helpers")
@@ -187,6 +191,7 @@ local give_row = nil             -- the "give all" row that shows the progress
 local warp, back = nil, nil      -- the teleport in progress; where the last one started
 local weather, weather_left = nil, nil
 local traffic, people = 1, 1
+local speed, hold = 1, 0         -- the game speed you chose; how long the menu still holds the game
 local refresh_left = 0
 local page
 
@@ -194,6 +199,17 @@ local page
 local function say(text, row)
     vise.log(NAME .. ": " .. (row and row.label .. ": " or "") .. text)
     if row then row.badge = text else UI.notify(text) end
+end
+
+-- The stars, and the heat that stays after them: what the police and witnesses know about you and your car.
+local function clear_wanted(p)
+    H.clear_wanted_level(p)
+    pcall(call, "LAW::_CLEAR_CRIME_RECORD_FOR_PED", "h,b->", p, true)
+    pcall(call, "LAW::_ABSOLVE_PED_CRIMES", "h,i32,h->", p, 0, NOBODY)
+    pcall(call, "LAW::_ABSOLVE_PED_FROM_WITNESSES", "h,i32,b->", p, 0, true)
+    pcall(call, "LAW::_ABSOLVE_PED_RECOGNITION", "h,u32,h->", p, 0, NOBODY)
+    local car = H.current_vehicle(p)
+    if car then pcall(call, "VEHICLE::SET_VEHICLE_IS_WANTED", "h,b->", car, false) end
 end
 
 -- Switches ----------------------------------------------------------------------------------------
@@ -209,7 +225,7 @@ local PED = {
     never_wanted = function(p, v)
         pcall(call, "PLAYER::SET_MAX_WANTED_LEVEL", "i32->", v and 0 or 6)
         pcall(call, "PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", p, v)
-        if v then H.clear_wanted_level(p) end
+        if v then clear_wanted(p) end
     end,
     clock = function(_, v) pcall(call, "CLOCK::PAUSE_CLOCK", "b->", v) end,
 }
@@ -515,7 +531,7 @@ police = page:add_tab({ name = "Police", rows = {
     UI.slider("Wanted Level", { id = "stars", min = 0, max = 6, step = 1, value = 0,
         desc = "Choosing stars switches Never Wanted off." }, function(v)
         if not ped then return end
-        if v == 0 then return H.clear_wanted_level(ped) end
+        if v == 0 then return clear_wanted(ped) end
         if on.never_wanted then
             set_switch("never_wanted", false)
             police:set_value("never_wanted", false)
@@ -523,10 +539,10 @@ police = page:add_tab({ name = "Police", rows = {
         H.set_wanted_level(ped, v)
     end),
     action("Clear Wanted Level", function(r)
-        H.clear_wanted_level(ped)
+        clear_wanted(ped)
         police:set_value("stars", 0)
         say("Cleared", r)
-    end, "**" .. KEY_CLEAR_WANTED .. "** does the same without the menu."),
+    end, "The heat goes too: nobody looks for you or your car. **" .. KEY_CLEAR_WANTED .. "** does the same without the menu."),
 } })
 
 page:add_tab({ name = "Vehicle", rows = {
@@ -570,8 +586,8 @@ local world = page:add_tab({ name = "World", rows = {
         desc = "Sets the game's clock." }, function(v) if ped then H.set_clock(v, 0, 0) end end),
     switch("Stop the Clock", "clock", "The time stays as it is."),
     choice("Weather", WEATHER, function(v) weather, weather_left = v, 0.6 end,
-        "Automatic gives the weather back to the game."),
-    choice("Game Speed", SPEED, H.set_time_scale, "Slow motion for everything."),
+        "Automatic gives the weather back to the game. It changes when you close the menu."),
+    choice("Game Speed", SPEED, function(v) speed = v end, "Slow motion for everything. Starts when you close the menu."),
     UI.header("How Busy It Is"),
     choice("Traffic", CROWD, function(v) traffic = v end, "Fewer cars also help the frame rate. Some missions may need traffic."),
     choice("People", CROWD, function(v) people = v end, "Fewer people also help the frame rate. Some missions may need them."),
@@ -586,12 +602,12 @@ page:add_tab({ name = "Help", rows = {
         "and sets the time and the weather. It never touches models, outfits or looks.\n\nMade by **BlackPaw21**", VERSION),
     help("Using the Menu",
         "Move with the arrows or the D-pad. Q and E, or LB and RB, change the tab.\n\n" ..
-        "Enter or A chooses. Left and right change a value. Backspace or B goes back.\n\n" ..
+        "Enter or A chooses. Left and right change a value. Backspace or B goes back. Escape or Start closes the menu.\n\n" ..
         "The right side explains the row you are on. The answer to what you chose shows on the row itself.\n\n" ..
-        "The game goes on while the menu is open, so find a quiet spot first."),
+        "The game waits while the menu is open."),
     help("Keys Without the Menu",
         "**" .. KEY_MENU .. "** or LB + D-pad right opens and closes the menu.\n**" .. KEY_TELEPORT ..
-        "** teleports to the waypoint on your map.\n**" .. KEY_CLEAR_WANTED .. "** clears the wanted level.\n\n" ..
+        "** teleports to the waypoint on your map.\n**" .. KEY_CLEAR_WANTED .. "** clears the wanted level and the heat.\n\n" ..
         "To change them, open flamingo.luau in a text editor. They are near the top."),
     help("Getting Weapons",
         "Give All Guns hands you every gun, one after another. Or pick a group and choose single weapons.\n\n" ..
@@ -643,16 +659,31 @@ UI.open_with(page, { key = KEY_MENU, pad = PAD_MENU })
 
 local PLACE_HINTS = { { "extra", "Save Here" }, { "alt", "Empty" } }
 
+-- While the menu is open the game all but stands still, and Escape or Start closes the menu instead of opening the pause menu.
+-- It lasts a moment longer than the menu: that puts the speed back and keeps the closing press from the game.
+local function hold_game(dt)
+    local leave = vise.input.is_down("ESCAPE") or vise.input.pad_is_down("START")
+    if leave then UI.close_all() end
+    if UI.busy() or (leave and hold > 0) then hold = 0.3 else hold = hold - dt end
+    if hold <= 0 then return end
+    H.set_time_scale(ped and UI.busy() and MENU_SPEED or speed)
+    for _, control in ipairs(PAUSE_CONTROLS) do
+        pcall(call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, control, true)
+        pcall(call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 2, control, true)
+    end
+end
+
 vise.on_tick(function(dt)
     ped = H.player_ped()
     local r = page:list():current()
     page.extra_hints = r and r.place and PLACE_HINTS or nil
     UI.tick(dt)
+    hold_game(dt)
     if not ped then return end
 
     if vise.input.just_pressed(KEY_TELEPORT) then warp_to_waypoint() end
     if vise.input.just_pressed(KEY_CLEAR_WANTED) then
-        H.clear_wanted_level(ped)
+        clear_wanted(ped)
         say("Wanted level cleared")
     end
 
