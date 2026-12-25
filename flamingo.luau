@@ -1,4 +1,4 @@
--- Flamingo 1.1.0, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
+-- Flamingo 1.1.1, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
 -- https://github.com/BlackPaw21/Flamingo, MIT License, copyright (c) 2026 BlackPaw21
 --
 -- Install: put this file into VISE's scripts folder (VISE 0.9.10 or newer). Mangrove does it for you.
@@ -10,7 +10,7 @@
 -- Kept to syntax plain Lua 5.4 also accepts, so test_flamingo.lua can run it without the game.
 -- The UI kit runs the menu inside our own tick, so its rows may call the game directly.
 
-local NAME, VERSION = "Flamingo", "1.1.0"
+local NAME, VERSION = "Flamingo", "1.1.1"
 local KEY_MENU, KEY_TELEPORT, KEY_CLEAR_WANTED = "F12", "F1", "F3"
 local PAD_MENU = { "LB", "DPAD_RIGHT" }
 local STREAM_TIMEOUT_S = 12      -- the game may sit on a slow disk: allow a slow load
@@ -332,9 +332,26 @@ local function set_rank(attr, v)
     if get_rank(attr) then pcall(call, "ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, attr, v) end
 end
 
-local function add_wallet(amount, row)
+-- The game's own limit for cash in the pocket. With more than that, shops refuse it.
+local WALLET_MAX = 20000
+
+-- What is in the wallet after adding `amount` (0 only reads, less than 0 takes away), or nil.
+local function cash(amount)
     local ok, balance = pcall(call, "VISE::_ADD_CASH", "u32,i64->i64", H.CURRENCY_HASHES.PATHSET_PLAYER_CURRENCY, amount)
-    say(ok and balance >= 0 and string.format("$%d now", balance) or "Not ready", row)
+    return ok and balance >= 0 and balance or nil
+end
+
+local function add_wallet(amount, row)
+    local had = cash(0)
+    if had and had >= WALLET_MAX then return say("The wallet is full", row) end
+    local now = had and cash(math.min(amount, WALLET_MAX - had))
+    say(now and string.format("$%d now", now) or "Not ready", row)
+end
+
+local function fill_wallet(row)
+    local had = cash(0)
+    local now = had and cash(WALLET_MAX - had)
+    say(now and string.format("$%d now", now) or "Not ready", row)
 end
 
 local function add_bank(amount, row)
@@ -687,8 +704,10 @@ local player = page:add_tab({ name = "Player", rows = {
     rank("Maximum Health", ATTR_MAX_HEALTH, "health"),
     rank("Maximum Stamina", ATTR_MAX_STAMINA, "stamina_max"),
     UI.header("Money"),
-    action("Wallet + $10,000", function(r) add_wallet(10000, r) end, "Cash in your pocket. Goes into your save."),
-    action("Wallet + $100,000", function(r) add_wallet(100000, r) end, "Cash in your pocket. Goes into your save."),
+    action("Wallet + $10,000", function(r) add_wallet(10000, r) end,
+        "Cash in your pocket, up to the $20,000 that the game allows. Goes into your save."),
+    action("Set Wallet to $20,000", fill_wallet,
+        "The most the game allows. With more in your pocket, shops can refuse your cash: this takes the rest away. Goes into your save."),
     action("Bank + $100,000", function(r) add_bank(100000, r) end, "Money on your bank account. Goes into your save."),
 } })
 

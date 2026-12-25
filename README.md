@@ -22,7 +22,7 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 
 | Tab | Options |
 |---|---|
-| **Player** | God mode, Sneaky (nobody notices you), infinite stamina, heal, fill armour, maximum health and stamina, money for the wallet and the bank |
+| **Player** | God mode, Sneaky (nobody notices you), infinite stamina, heal, fill armour, maximum health and stamina, money for the wallet (up to the game's own $20,000) and the bank |
 | **Weapons** | 117 weapons, throwables, tools and sports items in 15 groups, one by one or all guns at once; infinite ammo. Shows which ones you own |
 | **Police** | Never wanted, any wanted level from 0 to 6 stars, clear the wanted level and the heat |
 | **Vehicle** | Your own vehicle: save it once, spawn it anywhere. Repair and clean, turn upright, indestructible, endless fuel, endless nitrous, seatbelt |
@@ -122,15 +122,19 @@ An update of Flamingo brings the normal keys back.
 | "Your vehicle did not come" | There was no room for it. Go to a road or an open place and try again |
 | "This game build cannot run faster than normal" | Rockstar changed the game. Slow motion still works; faster speeds need a new version of Flamingo |
 | "Put a vest on first" | Armour needs a vest |
+| A shop does not take your cash | You have more than the $20,000 the game allows in your pocket. Choose Player, "Set Wallet to $20,000" |
 
 Something else? [Open an issue](../../issues) and say what you chose and what happened.
 
-## State of version 1.1.0
+## State of version 1.1.1
 
-New: your own vehicle, Sneaky, game speeds x1.5 and x2, and the story mode lock.
+Fixed: the wallet stops at the $20,000 that the game allows. Version 1.1.0 could put more in it, and then shops can refuse your cash.
+"Set Wallet to $20,000" repairs such a wallet. It takes away what is above the limit.
+
+New in 1.1.0: your own vehicle, Sneaky, game speeds x1.5 and x2, and the story mode lock.
 
 The logic is tested with a simulated game (`test_flamingo.lua`), and VISE's own checker accepts every call it makes.
-Version 1.0.1 ran in the game without errors. **The new features have not been tested in the running game yet.** Copy your save before you
+Version 1.0.1 ran in the game without errors. **The changes since then have not been tested in the running game yet.** Copy your save before you
 try them, and please report what does not work.
 
 ## For developers

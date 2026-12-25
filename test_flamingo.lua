@@ -2,7 +2,7 @@
 -- Run from this folder:  lua test_flamingo.lua
 local in_tick, tick, unload = false
 local keys, down, store, tips = {}, {}, {}, {}
-local game = { multiplayer = false, shared = 0, ped = "ped1", health = 40, wanted = 3, ranks = { [30] = 100, [31] = 100 }, owned = {}, given = {},
+local game = { wallet = 500, multiplayer = false, shared = 0, ped = "ped1", health = 40, wanted = 3, ranks = { [30] = 100, [31] = 100 }, owned = {}, given = {},
     ground = 25, loaded = true, waypoint = true, accept = 1, invincible = {}, frozen = {}, max_wanted = 6,
     blind = {}, cars = {}, parts = {}, kept = {}, owned_car = {}, burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {} }
 
@@ -49,7 +49,7 @@ local natives = {
         if game.accept == 1 then game.owned[h] = true end
         return game.accept
     end,
-    ["VISE::_ADD_CASH"] = function(_, n) return 500 + n end,
+    ["VISE::_ADD_CASH"] = function(_, n) if game.wallet >= 0 then game.wallet = game.wallet + n end return game.wallet end,
     ["PATH::GET_APPROX_HEIGHT_FOR_POINT"] = function() return 20 end,
     ["STREAMING::SET_FOCUS_POS_AND_VEL"] = function() game.focus = true end,
     ["STREAMING::CLEAR_FOCUS"] = function() game.focus = false end,
@@ -292,6 +292,15 @@ open() assert(find("Maximum Stamina").disabled, "an unexpected rank switches the
 local r, list = find("Maximum Stamina")
 inside(function() r.on_change(200, list, r) end) assert(game.ranks[31] == 0, "must not write over an unexpected rank")
 assert(press("Wallet + $10,000") == "$10500 now")
+assert(press("Wallet + $10,000") == "$20000 now", "stops at the game's limit")
+assert(press("Wallet + $10,000") == "The wallet is full" and game.wallet == 20000)
+game.wallet = 508554
+assert(press("Wallet + $10,000") == "The wallet is full" and game.wallet == 508554, "takes nothing away by itself")
+assert(press("Set Wallet to $20,000") == "$20000 now" and game.wallet == 20000, "repairs a wallet that is too full")
+game.wallet = 0
+assert(press("Set Wallet to $20,000") == "$20000 now")
+game.wallet = -1
+assert(press("Wallet + $10,000") == "Not ready" and press("Set Wallet to $20,000") == "Not ready" and game.wallet == -1)
 open() assert(find("Heal").badge == nil, "old answers go when the menu opens again")
 set("God Mode", true) assert(game.invincible.ped1)
 game.ped = "ped2" run(0.1)
