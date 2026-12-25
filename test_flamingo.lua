@@ -4,7 +4,7 @@ local in_tick, tick, unload = false
 local keys, down, store, tips = {}, {}, {}, {}
 local game = { ped = "ped1", health = 40, wanted = 3, ranks = { [30] = 100, [31] = 100 }, owned = {}, given = {},
     ground = 25, loaded = true, waypoint = true, accept = 1, invincible = {}, frozen = {}, max_wanted = 6,
-    burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {} }
+    blind = {}, cars = {}, parts = {}, kept = {}, owned_car = {}, burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {} }
 
 local function native(fn) return function(...) assert(in_tick, "native call outside the tick") return fn(...) end end
 
@@ -14,7 +14,24 @@ local natives = {
     ["ENTITY::FREEZE_ENTITY_POSITION"] = function(e, on) game.frozen[e] = on end,
     ["ENTITY::HAS_COLLISION_LOADED_AROUND_POSITION"] = function() return game.loaded end,
     ["PLAYER::SET_MAX_WANTED_LEVEL"] = function(n) game.max_wanted = n end,
-    ["PLAYER::SET_POLICE_IGNORE_PLAYER"] = function() end,
+    ["PLAYER::SET_POLICE_IGNORE_PLAYER"] = function(p, on) game.blind[p .. " police"] = on or nil end,
+    ["PLAYER::SET_EVERYONE_IGNORE_PLAYER"] = function(p, on) game.blind[p .. " people"] = on or nil end,
+    ["LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES"] = function(p, on) game.blind[p .. " crimes"] = on or nil end,
+    ["LAW::_SUPPRESS_WITNESSES_FOR_PED"] = function(p, on) game.blind[p .. " witnesses"] = on or nil end,
+    ["EVENT::SUPPRESS_SHOCKING_EVENTS_NEXT_FRAME"] = function() game.calm = (game.calm or 0) + 1 end,
+    ["EVENT::SUPPRESS_AGITATION_EVENTS_NEXT_FRAME"] = function() end,
+    ["PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS_FOR_AMBIENT_PEDS_THIS_FRAME"] = function(on) assert(on == true) end,
+    ["VISE::_GAME_IMAGE_BASE"] = function() return "0x0000000140000000" end,
+    ["MISC::GET_LINE_PLANE_INTERSECTION"] = function(...)
+        local a = { ... }
+        assert(a[13] == 0x140000000 + 0xAB778B0, "only ever this one value")
+        local fall = a[6] - a[3]    -- the game's own sum, for a ground at height 0
+        assert(a[9] == 1 and a[12] == 0 and fall == -1)
+        game.highest = -a[3] / fall ~= 0
+        game.pokes = (game.pokes or 0) + 1
+        return true
+    end,
+    ["MISC::SET_TIME_SCALE"] = function(v) game.speed = game.highest and math.max(v, 1) or math.min(v, 1) end,
     ["LAW::_CLEAR_CRIME_RECORD_FOR_PED"] = function(p) game.heat[p .. " record"] = nil end,
     ["LAW::_ABSOLVE_PED_CRIMES"] = function(p, _, who) assert(#who == 16) game.heat[p .. " crimes"] = nil end,
     ["LAW::_ABSOLVE_PED_FROM_WITNESSES"] = function(p) game.heat[p .. " witnesses"] = nil end,
@@ -37,6 +54,50 @@ local natives = {
     ["STREAMING::REQUEST_COLLISION_AT_COORD"] = function() end,
     ["CLOCK::PAUSE_CLOCK"] = function(on) game.clock_stopped = on end,
     ["VEHICLE::SET_VEHICLE_TYRES_CAN_BURST"] = function(c, on) game.burst[c] = on end,
+    ["ENTITY::GET_ENTITY_MODEL"] = function(c) return game.cars[c] end,
+    ["ENTITY::IS_ENTITY_DEAD"] = function(c) return game.wreck == c end,
+    ["ENTITY::IS_ENTITY_A_MISSION_ENTITY"] = function(c) return game.mission == c or game.kept[c] == true end,
+    ["ENTITY::SET_ENTITY_AS_MISSION_ENTITY"] = function(c) game.kept[c] = true end,
+    ["ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED"] = function(b) game.kept[b.bytes] = nil end,
+    ["VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER"] = function(c, on) game.owned_car[c] = on end,
+    ["VEHICLE::SET_VEHICLE_IS_STOLEN"] = function(_, on) assert(on == false) end,
+    ["VEHICLE::_SET_VEHICLE_NEEDS_KEYS"] = function(_, on) assert(on == false) end,
+    ["VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE"] = function(c, slot)
+        assert(slot == 0x8C570222)
+        return (game.parts[c] or {})[77] and 77 or 0
+    end,
+    -- The game's list: how many at 0x08, how big one is at 0x10, the first at 0x28
+    ["VEHICLE::_GET_MOD_ITEMS_ON_VEHICLE"] = function(c, out)
+        assert(out[0] == nil, "the game takes a used one for a list of its own")
+        local list, n = { [0x10] = 8 }, 0
+        for item in pairs(game.parts[c] or {}) do list[0x28 + n * 8], n = item, n + 1 end
+        list[0x08] = n
+        game.list = list
+        out[0], out[4] = 0x5000, 0x2
+    end,
+    ["VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE"] = function(c, item)
+        if game.shy == item then game.shy = nil else game.parts[c][item] = true end
+    end,
+    ["VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE"] = function(c, item) game.parts[c][item] = nil end,
+    ["VEHICLE::GET_CLOSEST_VEHICLE"] = function(x, y, _, _, model, flags)
+        local near = game.near
+        return near and flags == (near.flags or 71) and near.model == model and math.abs(near.x - x) + math.abs(near.y - y) < 5
+            and near.car or string.rep("\0", 16)
+    end,
+    ["STREAMING::REQUEST_MODEL"] = function(m) game.asked_model = m end,
+    ["STREAMING::HAS_MODEL_LOADED"] = function() return game.loaded end,
+    ["STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED"] = function(m) assert(m == game.asked_model) game.asked_model = nil end,
+    ["VISE::_CREATE_VEHICLE"] = function(model, x, y, z, heading)
+        assert(game.loaded, "the model must be loaded first")
+        table.insert(game.made, { model, x, y, z, heading })
+        local answer = table.remove(game.answers, 1) or 1
+        if answer == 1 and game.comes then
+            local car = "new" .. #game.made
+            game.cars[car], game.parts[car] = model, { [77] = true, [0x3333] = true, [0x1111] = true }
+            game.near = { car = car, model = model, x = x, y = y, flags = game.kind }
+        end
+        return answer
+    end,
     ["VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY"] = function() return game.upright end,
 }
 local call = native(function(name, _, ...) return assert(natives[name], "unknown native " .. name)(...) end)
@@ -62,13 +123,14 @@ for name, fn in pairs({
     set_longarm_carry_limit = function() end,
     credit_bank_account = function(n) return true, n end,
     repair_vehicle = function() return true end,
+    set_vehicle_doors_locked = function(_, status) assert(status == 1) end,
     set_min_petrol_level_fraction = function(c, v) game.fuel[c] = v end,
     has_nitrous = function(c) return c == "car" end,
     set_nitrous_level = function(c, v) game.nitro[c] = v end,
     get_clock = function() return true, game.hour, 30, 0 end,
     set_clock = function(h) game.hour = h return true end,
     set_weather = function(w) game.weather, game.weather_calls = w, (game.weather_calls or 0) + 1 end,
-    set_time_scale = function(v) game.speed = v end,
+    set_time_scale = function(v) game.speed = game.highest and 1 or math.min(v, 1) end,
     set_vehicle_density_this_frame = function(v) game.density.cars = v end,
     set_random_vehicle_density_this_frame = function() end,
     set_parked_vehicle_density_this_frame = function(v) game.density.parked = v end,
@@ -135,6 +197,12 @@ package.preload.world_nav = function()
     end) }
 end
 
+buffer = {    -- Luau has it, plain Lua does not
+    create = function() return {} end,
+    fromstring = function(s) return { bytes = s } end,
+    tostring = function(b) return b.bytes end,
+    readu32 = function(b, at) return b[at] or 0 end,
+}
 vise = {
     log = function() end,
     native = { call = call, available = function() return true end },
@@ -143,6 +211,15 @@ vise = {
         is_down = function(k) return down[k] == true end,
         pad_is_down = function(k) return down["pad " .. k] == true end,
     },
+    memory = { read = function(at, size)
+        assert(size >= 1 and size <= 4096)
+        if at == 0x143E957CA then return { bytes = game.build or "\x83\x3D\xDF\x20\xCE\x06\x00" } end
+        if at == 0x200005000 then return game.list end
+        assert(at == 0x200005028, "a wrong address")
+        local part = {}
+        for k, v in pairs(game.list) do part[k - 0x28] = v end
+        return part
+    end },
     storage = { get = function(k) return store[k] end, set = function(k, v) store[k] = v end },
     on_tick = function(f) tick = f end,
     on_unload = function(f) unload = f end,
@@ -215,6 +292,13 @@ set("God Mode", true) assert(game.invincible.ped1)
 game.ped = "ped2" run(0.1)
 assert(game.invincible.ped2 and not game.invincible.ped1, "god mode must follow the character switch")
 set("God Mode", false) assert(game.invincible.ped2 == false)
+set("Sneaky", true)
+for _, who in ipairs({ "people", "police", "crimes", "witnesses" }) do assert(game.blind["ped2 " .. who], who) end
+local calm = game.calm run(1) assert(game.calm == calm + 30, "every frame")
+game.ped = "ped1" run(0.1) assert(game.blind["ped1 people"] and not game.blind["ped2 people"], "follows the character switch")
+set("Never Wanted", true) set("Never Wanted", false) run(1) assert(game.blind["ped1 police"], "the police stay blind while you sneak")
+set("Sneaky", false) game.ped = "ped2" run(1) calm = game.calm run(1)
+assert(next(game.blind) == nil and game.calm == calm, "everybody sees you again")
 run(1) assert(game.invincible.ped2 == false)
 
 -- Police
@@ -274,6 +358,55 @@ assert(game.invincible.bike == true, "a car that is gone must not be touched")
 game.gone = nil
 set("Indestructible", false) set("Endless Fuel", false) set("Endless Nitrous", false)
 
+-- Your vehicle
+local SEDAN = "0xBF0A70C52349C98F"
+game.made, game.answers, game.comes = {}, {}, true
+assert(press("Make This Mine"):find("vehicle first") and press("Spawn My Vehicle"):find("Save one"))
+game.vehicle, game.cars.car, game.parts.car = "car", SEDAN, { [77] = true, [0x1111] = true, [0xFFFF2222] = true }
+assert(press("Make This Mine") == "Saved" and store.vehicle == SEDAN .. " 00001111 FFFF2222", store.vehicle)
+assert(game.kept.car and game.owned_car.car and not game.parts.car[77], "yours: it stays, and has no tracker")
+assert(press("Spawn My Vehicle"):find("in it"))
+-- It still exists: the same one comes, in front of you
+game.vehicle, game.pos = nil, { 100, 200, 26 }
+open() press("Spawn My Vehicle")
+assert(#game.made == 0 and open_page == nil and tips[#tips]:find("is here"))
+assert(game.moved[1] == "car" and math.abs(game.moved[2] - 94.015) < 0.01 and math.abs(game.moved[3] - 200.424) < 0.01)
+assert(game.moved[4] == 26 and game.moved[5] == 1.5, "on the ground, facing your way")
+game.vehicle = "bike" press("Spawn My Vehicle") assert(math.abs(game.moved[2] - 90.025) < 0.01, "further away from a vehicle")
+game.vehicle, game.ground = nil, -40
+press("Spawn My Vehicle") assert(game.moved[4] == 1, "water: on the surface") game.ground = 25
+-- A wreck, or gone after a restart: a new one gets the saved parts, and only once the game has fitted its own
+game.moved, game.wreck, game.loaded, game.answers, game.shy = nil, "car", false, { 0, 0 }, 0xFFFF2222
+press("Spawn My Vehicle") run(1) assert(#game.made == 0 and game.asked_model == SEDAN and not game.kept.car)
+press("Spawn My Vehicle") game.loaded = true run(5)
+assert(#game.made == 3 and not game.moved, "asks again while the game is busy, and only for one vehicle")
+assert(game.made[3][1] == SEDAN and game.made[3][4] == 26 and game.made[3][5] == 1.5)
+assert(game.parts.new3[0x1111] and game.parts.new3[0xFFFF2222], "a part the game did not take is tried again")
+assert(not game.parts.new3[77] and not game.parts.new3[0x3333] and game.kept.new3 and game.owned_car.new3)
+assert(not game.asked_model and tips[#tips]:find("is here"))
+press("Spawn My Vehicle") run(1) assert(#game.made == 3 and game.moved[1] == "new3", "from now on that one comes")
+-- A boat, with one of the same model already lying there
+game.gone, game.kind, game.near = "new3", 12294, { car = "other", model = SEDAN, x = 94, y = 200 }
+press("Spawn My Vehicle") run(3) assert(#game.made == 4 and game.kept.new4 and not game.kept.other)
+-- Refused, or it never comes: says so, and the next try works
+game.gone, game.near, game.answers = "new4", nil, { -1 }
+press("Spawn My Vehicle") run(1) assert(tips[#tips]:find("refused") and not game.asked_model)
+game.near = { car = "other", model = SEDAN, x = 94, y = 200 }
+game.comes = false press("Spawn My Vehicle") run(6) assert(tips[#tips]:find("did not come") and not game.asked_model)
+assert(not game.kept.other, "a stranger's car of the same model is not taken for it") game.near = nil
+game.comes = true press("Spawn My Vehicle") run(3) assert(tips[#tips]:find("is here"))
+-- A mission's own vehicle is not taken from it, and saving another lets the first one go
+local last = "new" .. #game.made
+game.parts.van = {}
+game.vehicle, game.mission, game.cars.van, game.gone = "van", "van", "0x00000000000000AB", nil
+assert(game.kept[last] and press("Make This Mine") == "Saved" and store.vehicle == "0x00000000000000AB ", store.vehicle)
+assert(not game.kept[last] and not game.kept.van)
+game.vehicle, game.cars.van = "van", "0x0000000000000000"
+assert(press("Make This Mine") == "No answer" and store.vehicle == "0x00000000000000AB ", "nonsense is not saved")
+store.vehicle = "nonsense" game.vehicle = nil assert(press("Spawn My Vehicle"):find("Save one"))
+game.vehicle, game.mission = "car", nil press("Make This Mine")
+game.vehicle, game.wreck, game.near, game.pos, game.moved = nil, nil, nil, { 10, 20, 30 }, nil
+
 -- World
 set("Time of Day", 22) assert(game.hour == 22)
 set("Stop the Clock", true) assert(game.clock_stopped == true)
@@ -296,11 +429,20 @@ for _, k in ipairs({ "ESCAPE", "pad START" }) do
     down[k] = true run(0.1) assert(not pause_blocked(), "without the menu it is the game's key") down[k] = nil
 end
 open() run(0.1)
-set("Game Speed", "50%") assert(game.speed == 0.01, "the choice waits for the menu to close")
+set("Game Speed", "x0.5") assert(game.speed == 0.01, "the choice waits for the menu to close")
 UI.close_all() run(0.1) assert(game.speed == 0.5)
 open() run(0.1) game.ped = nil run(0.1) assert(game.speed == 0.5, "never holds a game that is loading")
 game.ped = "ped2" run(0.1) assert(game.speed == 0.01)
-UI.close_all() run(1)
+-- Faster than normal: the game is told to take the highest speed, and only while it has to be
+set("Game Speed", "x2") assert(game.speed == 0.01 and not game.pokes)
+UI.close_all() run(1) assert(game.speed == 2 and game.pokes == 1)
+open() run(0.1) assert(game.speed == 0.01 and not game.highest, "the menu still holds the game")
+set("Game Speed", "x1.5") UI.close_all() run(1) assert(game.speed == 1.5 and game.highest)
+open() set("Game Speed", "Normal") UI.close_all() run(1) assert(game.speed == 1 and not game.highest)
+game.build, game.pokes = "another", 0
+open() set("Game Speed", "x2") assert(tips[#tips]:find("cannot run faster"))
+UI.close_all() run(1) assert(game.speed == 1 and game.pokes == 0, "another build is never written to")
+game.build = nil open() run(0.1) UI.close_all() run(1) assert(game.speed == 2)
 assert(game.density.cars == nil, "normal traffic is left alone")
 set("Traffic", "None") set("People", "Half")
 assert(game.density.cars == 0 and game.density.parked == 0 and game.density.people == 0.5)
@@ -354,5 +496,5 @@ set("God Mode", true) set("Indestructible", true) set("Stop the Clock", true)
 key("F1", 1) assert(game.frozen.car)
 inside(unload, "reload")
 assert(not game.frozen.car and not game.focus and not game.invincible.ped2 and not game.invincible.car and not game.clock_stopped)
-assert(game.belt == false)
+assert(game.speed == 1 and not game.highest and game.belt == false and not game.kept.car, "your vehicle belongs to the game again")
 print("flamingo: all checks passed (" .. guns .. " guns)")

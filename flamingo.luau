@@ -1,15 +1,15 @@
--- Flamingo 1.0.1, a light story-mode trainer for GTA VI (build 1.0.2.1), in the look of the game's own menus.
+-- Flamingo 1.1.0, a light story-mode trainer for GTA VI (build 1.0.2.1), in the look of the game's own menus.
 -- https://github.com/BlackPaw21/Flamingo, MIT License, copyright (c) 2026 BlackPaw21
 --
 -- Install: put this file into the scripts folder of the runner that has VISE 0.9.10 or newer. Mangrove does it for you.
 -- Use: load your story, then press F12 (controller: LB + D-pad right). The menu's Help tab explains the rest.
 -- F1 teleports to the waypoint, F3 clears the wanted level and the heat. The keys can be changed a few lines down.
--- It never changes models, outfits or looks.
+-- It never changes your character: no models, outfits or looks.
 --
 -- Kept to syntax plain Lua 5.4 also accepts, so test_flamingo.lua can run it without the game.
 -- The UI kit runs the menu inside our own tick, so its rows may call the game directly.
 
-local NAME, VERSION = "Flamingo", "1.0.1"
+local NAME, VERSION = "Flamingo", "1.1.0"
 local KEY_MENU, KEY_TELEPORT, KEY_CLEAR_WANTED = "F12", "F1", "F3"
 local PAD_MENU = { "LB", "DPAD_RIGHT" }
 local STREAM_TIMEOUT_S = 12      -- the game may sit on a slow disk: allow a slow load
@@ -18,6 +18,7 @@ local PLACES = 8
 local MENU_SPEED = 0.01
 local PAUSE_CONTROLS = { 0xD82E0BD2, 0x4A903C11 }    -- INPUT_FRONTEND_PAUSE and INPUT_FRONTEND_PAUSE_ALTERNATE
 local NOBODY = string.rep("\0", 16)                  -- an empty handle
+local TRACKER = 0x8C570222                           -- the slot of the part that calls the police
 local ATTR_MAX_HEALTH, ATTR_MAX_STAMINA = 30, 31
 
 local H = require("vise_helpers")
@@ -180,7 +181,7 @@ local WEATHER = {
     { "Overcast", "overcast" }, { "Rain", "rain" }, { "Thunderstorm", "thunderstorm" }, { "Hurricane", "hurricane" },
     { "Fog", "foggy" }, { "Snow", "snow" },
 }
-local SPEED = { { "Normal", 1 }, { "75%", 0.75 }, { "50%", 0.5 }, { "25%", 0.25 } }
+local SPEED = { { "Normal", 1 }, { "x1.5", 1.5 }, { "x2", 2 }, { "x0.25", 0.25 }, { "x0.5", 0.5 }, { "x0.75", 0.75 } }
 local CROWD = { { "Normal", 1 }, { "Half", 0.5 }, { "Few", 0.2 }, { "None", 0 } }
 
 local call = vise.native.call
@@ -189,9 +190,11 @@ local on = {}                    -- the switches that are on, by name
 local gives, giving = {}, nil    -- weapon rows waiting; the one the game was asked for
 local give_row = nil             -- the "give all" row that shows the progress
 local warp, back = nil, nil      -- the teleport in progress; where the last one started
+local mine, order = nil, nil     -- your vehicle while it exists; a new one on its way
 local weather, weather_left = nil, nil
 local traffic, people = 1, 1
 local speed, hold = 1, 0         -- the game speed you chose; how long the menu still holds the game
+local fast = false               -- the game runs faster than normal
 local refresh_left = 0
 local page
 
@@ -212,6 +215,34 @@ local function clear_wanted(p)
     if car then pcall(call, "VEHICLE::SET_VEHICLE_IS_WANTED", "h,b->", car, false) end
 end
 
+-- Game speed --------------------------------------------------------------------------------------
+-- The game has seven speeds, for scripts, the weapon wheel and so on, and runs at the lowest. All are 1, so asking for 2 does
+-- nothing. One of its own values makes it take the highest instead. No function for scripts sets that value, so it is written
+-- through one that puts its result where it is told: how far down from height v the ground is.
+
+local PICK, PICK_CODE = 0x3E957CA, "\x83\x3D\xDF\x20\xCE\x06\x00"    -- "is the value at PICK + 7 + 0x6CE20DF zero?"
+
+-- Where that value is, or nil when the game's code is not the one this was made for.
+local function pick_address()
+    local ok, base = pcall(call, "VISE::_GAME_IMAGE_BASE", "->u64")
+    base = ok and tonumber(base) or 0
+    local code = base > 0 and vise.memory.read(base + PICK, #PICK_CODE)
+    return code and buffer.tostring(code) == PICK_CODE and base + PICK + 7 + 0x6CE20DF or nil
+end
+
+local function set_speed(v)
+    if (v > 1) ~= fast then
+        local at = pick_address()
+        if at then
+            fast = v > 1
+            local height = fast and 1 or 0
+            pcall(call, "MISC::GET_LINE_PLANE_INTERSECTION", "v3,v3,v3,v3,u64->b", 0, 0, height, 0, 0, height - 1, 0, 0, 1, 0, 0, 0, at)
+        end
+    end
+    -- The helper goes no higher than 1.
+    if fast then pcall(call, "MISC::SET_TIME_SCALE", "f32->", v) else H.set_time_scale(v) end
+end
+
 -- Switches ----------------------------------------------------------------------------------------
 
 local PED = {
@@ -226,6 +257,12 @@ local PED = {
         pcall(call, "PLAYER::SET_MAX_WANTED_LEVEL", "i32->", v and 0 or 6)
         pcall(call, "PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", p, v)
         if v then clear_wanted(p) end
+    end,
+    sneaky = function(p, v)
+        pcall(call, "PLAYER::SET_EVERYONE_IGNORE_PLAYER", "h,b->", p, v)
+        pcall(call, "PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", p, v)
+        pcall(call, "LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES", "h,b->", p, v)
+        pcall(call, "LAW::_SUPPRESS_WITNESSES_FOR_PED", "h,b->", p, v)
     end,
     clock = function(_, v) pcall(call, "CLOCK::PAUSE_CLOCK", "b->", v) end,
 }
@@ -458,6 +495,150 @@ local function place_key(_, action, r)
     end)
 end
 
+-- Your vehicle ------------------------------------------------------------------------------------
+-- The vehicle you save is kept from being cleared away, so it can be brought to you just as you left it.
+-- When it is gone (the game was started again, or it is a wreck) you get a new one of the same model with the saved parts.
+
+-- Every part and paint on a vehicle, as a set of the game's item numbers, or nil. The game makes a list and gives its address.
+local function parts_of(car)
+    local out = buffer.create(16)
+    if not pcall(call, "VEHICLE::_GET_MOD_ITEMS_ON_VEHICLE", "h,buf->", car, out) then return nil end
+    local at = buffer.readu32(out, 0) + buffer.readu32(out, 4) * 0x100000000
+    local head = at > 0 and vise.memory.read(at, 0x28)
+    if not head then return nil end
+    local count, size = buffer.readu32(head, 0x08), buffer.readu32(head, 0x10)
+    if count < 1 or size < 4 or count * size > 4096 then return nil end
+    local list, parts = vise.memory.read(at + 0x28, count * size), {}
+    if not list then return nil end
+    for i = 0, count - 1 do parts[buffer.readu32(list, i * size)] = true end
+    return parts
+end
+
+local function tracker_of(car)
+    local ok, item = pcall(call, "VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE", "h,u32->u32", car, TRACKER)
+    return ok and item ~= 0 and item ~= 0xFFFFFFFF and item or nil
+end
+
+local function let_go()
+    if mine and mine.kept and H.entity_exists(mine.car) then
+        pcall(call, "ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(mine.car))
+    end
+    mine = nil
+end
+
+local function make_mine(car)
+    if not mine or mine.car ~= car then
+        let_go()
+        -- One that a mission holds already stays the mission's.
+        local ok, held = pcall(call, "ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", car)
+        mine = { car = car, kept = ok and not held }
+        if mine.kept then pcall(call, "ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true) end
+    end
+    pcall(call, "VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER", "h,b->", car, true)
+    pcall(call, "VEHICLE::SET_VEHICLE_IS_STOLEN", "h,b->", car, false)
+    pcall(call, "VEHICLE::_SET_VEHICLE_NEEDS_KEYS", "h,b->", car, false)
+    H.set_vehicle_doors_locked(car, 1)
+    local tracker = tracker_of(car)
+    if tracker then pcall(call, "VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE", "h,u32->", car, tracker) end
+end
+
+local function save_mine(row)
+    local car = H.current_vehicle(ped)
+    if not car then return say("Get in a vehicle first", row) end
+    local ok, model = pcall(call, "ENTITY::GET_ENTITY_MODEL", "h->u64", car)
+    if not ok or not model:find("^0x%x*[1-9A-Fa-f]") then return say("No answer", row) end
+    local parts, tracker = {}, tracker_of(car)
+    for item in pairs(parts_of(car) or {}) do
+        if item ~= tracker then table.insert(parts, string.format("%08X", item)) end
+    end
+    table.sort(parts)
+    vise.storage.set("vehicle", model .. " " .. table.concat(parts, " "))
+    make_mine(car)
+    say("Saved", row)
+end
+
+-- The nearest vehicle of the ordered model where it should appear. The flags are the ones for cars, boats and helicopters.
+local function find_ordered(o)
+    for _, flags in ipairs({ 71, 12294, 16386 }) do
+        local ok, car = pcall(call, "VEHICLE::GET_CLOSEST_VEHICLE", "v3,f32,u64,i32->h", o.x, o.y, o.z, 5, o.model, flags)
+        if ok and car ~= NOBODY and H.entity_exists(car) then return car end
+    end
+end
+
+local function spawn_mine(row)
+    if warp or order then return end
+    local text = vise.storage.get("vehicle")
+    local model = type(text) == "string" and text:match("^0x%x+") or nil
+    if not model then return say("Save one first", row) end
+    local inside, at = H.current_vehicle(ped), here()
+    if mine and inside == mine.car then return say("You are in it", row) end
+    if not at or H.is_player_switch_in_progress() then return say("Not ready", row) end
+
+    -- In front of you, facing your way, on the ground or on the water.
+    local ahead = inside and 10 or 6
+    local x, y = at.x - math.sin(at.heading) * ahead, at.y + math.cos(at.heading) * ahead
+    local ground, found = Nav.resolve_ground_z(x, y, at.z, at.z)
+    local z = (found and math.max(ground, math.min(at.z, 0)) or at.z) + 1
+    UI.close_all()
+    if mine and H.entity_exists(mine.car) then
+        local ok, dead = pcall(call, "ENTITY::IS_ENTITY_DEAD", "h->b", mine.car)
+        if ok and not dead then
+            H.teleport_entity(mine.car, x, y, z, at.heading)
+            return say("Your vehicle is here")
+        end
+    end
+    let_go()
+    order = { model = model, parts = {}, x = x, y = y, z = z, heading = at.heading, left = STREAM_TIMEOUT_S, tries = 0 }
+    for item in text:sub(#model + 1):gmatch("%x+") do order.parts[tonumber(item, 16)] = true end
+    order.before = find_ordered(order)
+    pcall(call, "STREAMING::REQUEST_MODEL", "u64->", model)
+end
+
+local function end_order(text)
+    pcall(call, "STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", order.model)
+    order = nil
+    if text then say(text) end
+end
+
+local function step_order(dt)
+    local o = order
+    o.left = o.left - dt
+    if o.left <= 0 then return end_order("Your vehicle did not come. Try again on open ground.") end
+    if not o.asked then
+        local ok, loaded = pcall(call, "STREAMING::HAS_MODEL_LOADED", "u64->b", o.model)
+        if not ok or not loaded then return end
+        local ok_c, taken = pcall(call, "VISE::_CREATE_VEHICLE", "u64,v3,f32->i32", o.model, o.x, o.y, o.z, o.heading)
+        if ok_c and taken == 0 then return end    -- the game is busy: ask again next time
+        if not ok_c or taken ~= 1 then return end_order("The game refused your vehicle") end
+        o.asked, o.left = true, 5
+    elseif not o.car then
+        local car = find_ordered(o)
+        -- The game fits the usual parts in the first few frames. Ours have to come after that.
+        if car and car ~= o.before then o.car, o.wait, o.left = car, 0.25, 10 end
+    elseif not H.entity_exists(o.car) then
+        end_order("Your vehicle is gone again")
+    elseif o.wait > 0 then
+        o.wait = o.wait - dt
+    else
+        if o.tries == 0 then make_mine(o.car) end
+        -- The game does not always take every part at once: look again a moment later, three times at most.
+        local have, done = parts_of(o.car) or {}, true
+        if next(o.parts) then
+            for item in pairs(have) do
+                if not o.parts[item] then pcall(call, "VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE", "h,u32->", o.car, item) end
+            end
+        end
+        for item in pairs(o.parts) do
+            if not have[item] then
+                done = false
+                pcall(call, "VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE", "h,u32,b->", o.car, item, false)
+            end
+        end
+        o.tries, o.wait = o.tries + 1, 1.5
+        if done or o.tries == 3 then end_order("Your vehicle is here") end
+    end
+end
+
 -- Menu --------------------------------------------------------------------------------------------
 
 local function action(label, fn, desc)
@@ -486,6 +667,7 @@ page = UI.page({ title = NAME, tabs = {}, on_open = function() refresh() end, on
 
 local player = page:add_tab({ name = "Player", rows = {
     switch("God Mode", "god", "Nothing hurts you. It follows you from Jason to Lucia and back."),
+    switch("Sneaky", "sneaky", "Nobody notices you or anything you do, as if you were invisible. Switch it off for a mission that needs people to react."),
     switch("Infinite Stamina", "stamina", "Run, swim and climb without getting tired."),
     action("Heal", heal, "Fills your health."),
     action("Fill Armour", armour, "Fills the vest you wear. Without a vest there is nothing to fill."),
@@ -558,6 +740,11 @@ page:add_tab({ name = "Vehicle", rows = {
         end
         say(car and (ok and placed and "Upright" or "No room here") or "Get in a vehicle first", r)
     end, "Puts the vehicle back on its wheels."),
+    UI.header("Your Vehicle"),
+    action("Make This Mine", save_mine,
+        "Saves the vehicle you are in as your own, for good. It replaces the one you saved before. The police no longer see it as stolen."),
+    action("Spawn My Vehicle", spawn_mine,
+        "Puts your vehicle in front of you. Stand in the open. If it is gone you get a new one with the same paint and parts."),
     UI.header("While You Drive"),
     switch("Indestructible", "car_god", "No damage and no flat tyres for the vehicle you are in. Ends when you get out."),
     switch("Endless Fuel", "fuel", "The tank of the vehicle you are in stays full."),
@@ -587,7 +774,10 @@ local world = page:add_tab({ name = "World", rows = {
     switch("Stop the Clock", "clock", "The time stays as it is."),
     choice("Weather", WEATHER, function(v) weather, weather_left = v, 0.6 end,
         "Automatic gives the weather back to the game. It changes when you close the menu."),
-    choice("Game Speed", SPEED, function(v) speed = v end, "Slow motion for everything. Starts when you close the menu."),
+    choice("Game Speed", SPEED, function(v)
+        speed = v
+        if v > 1 and not pick_address() then say("This game build cannot run faster than normal") end
+    end, "Fast for the boring parts, slow for the good ones. Starts when you close the menu."),
     UI.header("How Busy It Is"),
     choice("Traffic", CROWD, function(v) traffic = v end, "Fewer cars also help the frame rate. Some missions may need traffic."),
     choice("People", CROWD, function(v) people = v end, "Fewer people also help the frame rate. Some missions may need them."),
@@ -599,7 +789,7 @@ page:add_tab({ name = "Help", rows = {
     help("About Flamingo",
         "A light trainer for story mode that looks and feels like the game's own menus.\n\n" ..
         "It gives you weapons, health and money, handles the police, looks after your car, takes you anywhere on the map " ..
-        "and sets the time and the weather. It never touches models, outfits or looks.\n\nMade by **BlackPaw21**", VERSION),
+        "and sets the time and the weather. It never touches the model, outfit or looks of your character.\n\nMade by **BlackPaw21**", VERSION),
     help("Using the Menu",
         "Move with the arrows or the D-pad. Q and E, or LB and RB, change the tab.\n\n" ..
         "Enter or A chooses. Left and right change a value. Backspace or B goes back. Escape or Start closes the menu.\n\n" ..
@@ -620,7 +810,7 @@ page:add_tab({ name = "Help", rows = {
         "Space or X empties it, F or Y saves over it.\n\nBack Again undoes the last teleport."),
     help("What Stays",
         "Weapons, money and the two limits go into your save. Keep a copy of it.\n\n" ..
-        "Saved places stay too.\n\nEvery switch, the weather and the game speed end with the game."),
+        "Saved places and your vehicle stay too.\n\nEvery switch, the weather and the game speed end with the game."),
     help("If Something Is Wrong",
         "**No** **ground** **found:** the map did not load in time. Try again, or put the waypoint on a road.\n\n" ..
         "**Refused:** the game does not take that weapon now, for example in a mission.\n\n" ..
@@ -666,7 +856,7 @@ local function hold_game(dt)
     if leave then UI.close_all() end
     if UI.busy() or (leave and hold > 0) then hold = 0.3 else hold = hold - dt end
     if hold <= 0 then return end
-    H.set_time_scale(ped and UI.busy() and MENU_SPEED or speed)
+    set_speed(ped and UI.busy() and MENU_SPEED or speed)
     for _, control in ipairs(PAUSE_CONTROLS) do
         pcall(call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, control, true)
         pcall(call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 2, control, true)
@@ -704,6 +894,11 @@ vise.on_tick(function(dt)
         end
     end
     -- The game forgets these after every frame.
+    if on.sneaky then
+        pcall(call, "EVENT::SUPPRESS_SHOCKING_EVENTS_NEXT_FRAME", "->")
+        pcall(call, "EVENT::SUPPRESS_AGITATION_EVENTS_NEXT_FRAME", "->")
+        pcall(call, "PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS_FOR_AMBIENT_PEDS_THIS_FRAME", "b->", true)
+    end
     if traffic < 1 then
         H.set_vehicle_density_this_frame(traffic)
         H.set_random_vehicle_density_this_frame(traffic)
@@ -714,6 +909,7 @@ vise.on_tick(function(dt)
         H.set_scenario_ped_density_this_frame(people)
     end
     if warp then step_warp(dt) end
+    if order then step_order(dt) end
     step_gives(dt)
 end)
 
@@ -721,6 +917,9 @@ end)
 vise.on_unload(function()
     if not vise.native.available() then return end
     if warp then end_warp() end
+    if order then end_order() end
+    let_go()
+    set_speed(1)
     follow(PED, nil, last_ped)
     follow(CAR, nil, last_car)
 end)

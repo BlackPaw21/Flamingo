@@ -6,18 +6,18 @@ Flamingo is one small script that adds a menu to the game. The menu looks and wo
 options on the left, and an explanation of the option you are on at the right. You can use it with a controller or the keyboard.
 
 Use it to try every weapon, to get out of a hopeless chase, to cross the map in seconds, or to set up a sunset with empty streets for
-a picture. It stays small on purpose, and it never touches models, outfits or looks.
+a picture. It stays small on purpose, and it never touches the model, outfit or looks of your character.
 
 ## What it can do
 
 | Tab | Options |
 |---|---|
-| **Player** | God mode, infinite stamina, heal, fill armour, maximum health and stamina, money for the wallet and the bank |
+| **Player** | God mode, Sneaky (nobody notices you), infinite stamina, heal, fill armour, maximum health and stamina, money for the wallet and the bank |
 | **Weapons** | 117 weapons, throwables, tools and sports items in 15 groups, one by one or all guns at once; infinite ammo. Shows which ones you own |
 | **Police** | Never wanted, any wanted level from 0 to 6 stars, clear the wanted level and the heat |
-| **Vehicle** | Repair and clean, turn upright, indestructible, endless fuel, endless nitrous, seatbelt |
+| **Vehicle** | Your own vehicle: save it once, spawn it anywhere. Repair and clean, turn upright, indestructible, endless fuel, endless nitrous, seatbelt |
 | **Teleport** | To your waypoint, back again, and 8 places you save yourself. Your vehicle comes along |
-| **World** | Time of day, stop the clock, weather, slow motion, fewer cars and people |
+| **World** | Time of day, stop the clock, weather, game speed from x0.25 to x2, fewer cars and people |
 | **Help** | This guide, inside the game |
 
 ## What you need
@@ -78,6 +78,10 @@ The game waits while the menu is open: time all but stops, and goes on when you 
 - **Teleport:** set a waypoint on the map and press F1. You stand still until the place has loaded, then you are there.
   "Back Again" on the Teleport tab undoes it.
 - **Save a place:** stand there, open Teleport and choose an empty place. Choose it later to go back. Each place shows how far away it is, and in which direction.
+- **Your own vehicle:** get in, open Vehicle and choose "Make This Mine". From then on "Spawn My Vehicle" puts it in front of you.
+  Stand in the open when you do. If it was destroyed, or you started the game again, you get a new one with the same paint and parts.
+- **Move unseen:** switch on "Sneaky" on the Player tab. People and police do not react to you or to what you do.
+- **Skip the boring parts:** World, then set Game Speed to "x1.5" or "x2". It starts when you close the menu.
 - **Help the frame rate:** World, then set Traffic and People to "Half" or "Few".
 
 ### Change the keys
@@ -88,8 +92,11 @@ An update of Flamingo brings the normal keys back.
 ## Good to know
 
 - **Weapons, money, maximum health and maximum stamina go into your save.** Keep a copy of your save.
-- Saved places stay too. Every switch, the weather and the game speed end with the game.
+- Saved places and your own vehicle stay too. Every switch, the weather and the game speed end with the game.
 - God mode follows you between Jason and Lucia. The vehicle switches follow you into the next vehicle.
+- A new copy of your vehicle has the paint and parts, but not the old number plate text, dirt or damage.
+- Switch Sneaky off for a mission in which people have to notice you.
+- At x1.5 and x2 the weapon wheel and the game's own slow-motion moments do not slow the game down.
 - A saved place inside a building takes your vehicle in with you. Get out first.
 - Some missions may need traffic, people or the game's own time. If one is stuck, set those options back.
 - It cannot give food, cards or story items, or set Strength, Cardio and Focus.
@@ -101,17 +108,19 @@ An update of Flamingo brings the normal keys back.
 | F12 does nothing | Check that VISE is installed and that `flamingo.luau` is in `scripts`. VISE's own menu opens with Insert or F4 |
 | "No ground found there" | The map did not load in time. Try again, or put the waypoint on a road |
 | "Refused" on a weapon | The game does not take it at the moment, for example in a mission |
+| "Your vehicle did not come" | There was no room for it. Go to a road or an open place and try again |
+| "This game build cannot run faster than normal" | Rockstar changed the game. Slow motion still works; faster speeds need a new version of Flamingo |
 | "Put a vest on first" | Armour needs a vest |
 
 Something else? [Open an issue](../../issues) and say what you chose and what happened.
 
-## State of version 1.0.1
+## State of version 1.1.0
 
-New: the game waits while the menu is open, Escape closes the menu instead of opening the pause menu on top of it, and clearing the wanted
-level also clears the heat.
+New: your own vehicle, Sneaky, and game speeds x1.5 and x2.
 
 The logic is tested with a simulated game (`test_flamingo.lua`), and VISE's own checker accepts every call it makes.
-**These three changes have not been tested in the running game yet.** Copy your save before you try them, and please report what does not work.
+Version 1.0.1 ran in the game without errors. **The new features have not been tested in the running game yet.** Copy your save before you
+try them, and please report what does not work.
 
 ## For developers
 
