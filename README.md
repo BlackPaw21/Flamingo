@@ -1,12 +1,22 @@
 # Flamingo
 
-**A light story-mode trainer for GTA VI, in the look of the game's own menus.**
+**A light trainer for GTA VI, for story mode only.**
 
-Flamingo is one small script that adds a menu to the game. The menu looks and works like the game's Settings page: tabs at the top,
-options on the left, and an explanation of the option you are on at the right. You can use it with a controller or the keyboard.
+Flamingo is one small script that adds a menu to the game: tabs at the top, options on the left, and an explanation of the option you are on
+at the right. You can use it with a controller or the keyboard.
 
 Use it to try every weapon, to get out of a hopeless chase, to cross the map in seconds, or to set up a sunset with empty streets for
 a picture. It stays small on purpose, and it never touches the model, outfit or looks of your character.
+
+## Story mode only, and offline
+
+- **It switches itself off online.** Many times a second Flamingo asks the game whether multiplayer is available and whether your character is shared
+  with other players. If the game says yes, or gives no clear answer, it closes its menu, ends everything it switched on, and stays off
+  until you start the game again.
+- **It never connects to anything.** No internet, no account, no telemetry. It uses only the game's own functions and VISE's keys, menu, saved settings, memory access and log.
+- **Do not use it with multiplayer mods.** Nobody tested that lock against them, and they are not what it is made for.
+- **It unlocks nothing that has to be paid for,** and it changes no game file. Game speeds above normal change one value in the running game's
+  memory, and only until you close the game.
 
 ## What it can do
 
@@ -22,7 +32,7 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 
 ## What you need
 
-- GTA VI story mode on PC, game build 1.0.2.1, with a runner that already starts it.
+- GTA VI story mode on PC, game build 1.0.2.1, already running on your PC.
 - [VISE](https://github.com/letilav0/VISE) 0.9.10 or newer. It loads the script and draws the menu.
 
 ## Install
@@ -32,12 +42,12 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 1. Open Browse and search for "Flamingo".
 2. Press Install.
 
-Mangrove also installs new versions of Flamingo for you.
+Mangrove also shows new versions and installs them when you press "Check for updates".
 
 **By hand:**
 
 1. Download `flamingo.luau` from [Releases](../../releases/latest).
-2. Put it into the `scripts` folder of your runner, next to the VISE files.
+2. Put it into the `scripts` folder beside the VISE files.
 
 To remove it, delete that file.
 
@@ -107,6 +117,7 @@ An update of Flamingo brings the normal keys back.
 |---|---|
 | F12 does nothing | Check that VISE is installed and that `flamingo.luau` is in `scripts`. VISE's own menu opens with Insert or F4 |
 | "No ground found there" | The map did not load in time. Try again, or put the waypoint on a road |
+| "Flamingo works in story mode only, so it is off now" | The game said that it is online, or did not answer. Start the game again and load your story |
 | "Refused" on a weapon | The game does not take it at the moment, for example in a mission |
 | "Your vehicle did not come" | There was no room for it. Go to a road or an open place and try again |
 | "This game build cannot run faster than normal" | Rockstar changed the game. Slow motion still works; faster speeds need a new version of Flamingo |
@@ -116,7 +127,7 @@ Something else? [Open an issue](../../issues) and say what you chose and what ha
 
 ## State of version 1.1.0
 
-New: your own vehicle, Sneaky, and game speeds x1.5 and x2.
+New: your own vehicle, Sneaky, game speeds x1.5 and x2, and the story mode lock.
 
 The logic is tested with a simulated game (`test_flamingo.lua`), and VISE's own checker accepts every call it makes.
 Version 1.0.1 ran in the game without errors. **The new features have not been tested in the running game yet.** Copy your save before you
@@ -133,4 +144,5 @@ runs the tests in a second, without the game. The script keeps to syntax that pl
 [VISE](https://github.com/letilav0/VISE) runs Flamingo and draws its menu. The weapon names and ids come from
 [ViceHook](https://github.com/0x000NULL/vicehook) (MIT, its licence is at the end of `flamingo.luau`).
 
-MIT License. Flamingo is a fan project and has nothing to do with Rockstar Games or Take-Two Interactive.
+MIT License. Flamingo is a free, unofficial fan project. It is not made, endorsed or supported by Rockstar Games or Take-Two Interactive.
+You use it at your own risk.

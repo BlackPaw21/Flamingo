@@ -1,10 +1,11 @@
--- Flamingo 1.1.0, a light story-mode trainer for GTA VI (build 1.0.2.1), in the look of the game's own menus.
+-- Flamingo 1.1.0, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
 -- https://github.com/BlackPaw21/Flamingo, MIT License, copyright (c) 2026 BlackPaw21
 --
--- Install: put this file into the scripts folder of the runner that has VISE 0.9.10 or newer. Mangrove does it for you.
+-- Install: put this file into VISE's scripts folder (VISE 0.9.10 or newer). Mangrove does it for you.
 -- Use: load your story, then press F12 (controller: LB + D-pad right). The menu's Help tab explains the rest.
 -- F1 teleports to the waypoint, F3 clears the wanted level and the heat. The keys can be changed a few lines down.
 -- It never changes your character: no models, outfits or looks.
+-- Story mode only: it switches itself off in a game that has multiplayer (see is_story). It never connects to anything.
 --
 -- Kept to syntax plain Lua 5.4 also accepts, so test_flamingo.lua can run it without the game.
 -- The UI kit runs the menu inside our own tick, so its rows may call the game directly.
@@ -196,7 +197,18 @@ local traffic, people = 1, 1
 local speed, hold = 1, 0         -- the game speed you chose; how long the menu still holds the game
 local fast = false               -- the game runs faster than normal
 local refresh_left = 0
+local locked = false             -- not story mode: off until the game starts again
 local page
+
+-- Story mode only. Game build 1.0.2.1 has no multiplayer: there these two always answer no. In a build that has it they can
+-- say yes, and then Flamingo stays off. No answer counts as yes. VISE's checker warns about calls that do nothing in this build,
+-- which is what we want here, so it skips the two lines.
+local function is_story()
+    local ok, online = pcall(call, "NETWORK::_CAN_ACCESS_MULTIPLAYER", "->b")    -- vise-validate: ignore
+    if not ok or online ~= false then return false end
+    local ok_p, shared = pcall(call, "NETWORK::NETWORK_GET_ENTITY_IS_NETWORKED", "h->i32", ped)    -- vise-validate: ignore
+    return ok_p and shared == 0
+end
 
 -- Says it on the row that was pressed, or as the game's own tip when no row was.
 local function say(text, row)
@@ -787,9 +799,10 @@ local function help(label, body, badge) return UI.action(label, nil, { badge = b
 
 page:add_tab({ name = "Help", rows = {
     help("About Flamingo",
-        "A light trainer for story mode that looks and feels like the game's own menus.\n\n" ..
+        "A light trainer for story mode only. It switches itself off in a game that has multiplayer, and never connects to anything.\n\n" ..
         "It gives you weapons, health and money, handles the police, looks after your car, takes you anywhere on the map " ..
-        "and sets the time and the weather. It never touches the model, outfit or looks of your character.\n\nMade by **BlackPaw21**", VERSION),
+        "and sets the time and the weather. It never touches the model, outfit or looks of your character.\n\nMade by **BlackPaw21**. A fan project, " ..
+        "not made or endorsed by Rockstar Games.", VERSION),
     help("Using the Menu",
         "Move with the arrows or the D-pad. Q and E, or LB and RB, change the tab.\n\n" ..
         "Enter or A chooses. Left and right change a value. Backspace or B goes back. Escape or Start closes the menu.\n\n" ..
@@ -843,7 +856,7 @@ refresh = function()
     if ok_c then world:set_value("hour", hour) end
 end
 
-UI.open_with(page, { key = KEY_MENU, pad = PAD_MENU })
+UI.open_with(function() if not locked then UI.toggle_open(page) end end, { key = KEY_MENU, pad = PAD_MENU })
 
 -- Game --------------------------------------------------------------------------------------------
 
@@ -863,8 +876,26 @@ local function hold_game(dt)
     end
 end
 
+-- Ends what is running and takes every switch off. At the end of the script the helpers put the weather back by themselves.
+local function stop_all()
+    if warp then end_warp() end
+    if order then end_order() end
+    let_go()
+    set_speed(1)
+    follow(PED, nil, last_ped)
+    follow(CAR, nil, last_car)
+end
+
 vise.on_tick(function(dt)
+    if locked then return UI.tick(dt) end    -- the kit still gives the controls back to the game
     ped = H.player_ped()
+    if ped and not is_story() then
+        locked = true
+        UI.close_all()
+        stop_all()
+        H.cleanup()
+        return say("Flamingo works in story mode only, so it is off now")
+    end
     local r = page:list():current()
     page.extra_hints = r and r.place and PLACE_HINTS or nil
     UI.tick(dt)
@@ -913,15 +944,8 @@ vise.on_tick(function(dt)
     step_gives(dt)
 end)
 
--- The helpers put the weather and the game speed back by themselves.
 vise.on_unload(function()
-    if not vise.native.available() then return end
-    if warp then end_warp() end
-    if order then end_order() end
-    let_go()
-    set_speed(1)
-    follow(PED, nil, last_ped)
-    follow(CAR, nil, last_car)
+    if vise.native.available() and not locked then stop_all() end
 end)
 
 vise.log(NAME .. " " .. VERSION .. ": loaded")

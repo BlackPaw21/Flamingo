@@ -2,13 +2,15 @@
 -- Run from this folder:  lua test_flamingo.lua
 local in_tick, tick, unload = false
 local keys, down, store, tips = {}, {}, {}, {}
-local game = { ped = "ped1", health = 40, wanted = 3, ranks = { [30] = 100, [31] = 100 }, owned = {}, given = {},
+local game = { multiplayer = false, shared = 0, ped = "ped1", health = 40, wanted = 3, ranks = { [30] = 100, [31] = 100 }, owned = {}, given = {},
     ground = 25, loaded = true, waypoint = true, accept = 1, invincible = {}, frozen = {}, max_wanted = 6,
     blind = {}, cars = {}, parts = {}, kept = {}, owned_car = {}, burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {} }
 
 local function native(fn) return function(...) assert(in_tick, "native call outside the tick") return fn(...) end end
 
 local natives = {
+    ["NETWORK::_CAN_ACCESS_MULTIPLAYER"] = function() return game.multiplayer end,
+    ["NETWORK::NETWORK_GET_ENTITY_IS_NETWORKED"] = function(p) assert(p == game.ped) return game.shared end,
     ["ENTITY::SET_ENTITY_INVINCIBLE"] = function(e, on) game.invincible[e] = on end,
     ["ENTITY::GET_ENTITY_MAX_HEALTH"] = function() return 200 end,
     ["ENTITY::FREEZE_ENTITY_POSITION"] = function(e, on) game.frozen[e] = on end,
@@ -142,11 +144,12 @@ for name, fn in pairs({
     load_scene_start_sphere = function() return true end,
     is_load_scene_loaded = function() return game.loaded end,
     load_scene_stop = function() end,
+    cleanup = function() game.cleaned = true end,
     teleport_entity = function(e, x, y, z, h) game.moved = { e, x, y, z, h } end,
 }) do H[name] = native(fn) end
 
 -- The menu, with the parts of VISE's UI kit the trainer uses: rows are copied when added, as the kit does.
-local UI, open_page, menu, answer = {}, nil, nil, true
+local UI, open_page, menu, menu_key, answer = {}, nil, nil, nil, true
 local List = {}
 List.__index = List
 function List:get(id) for _, r in ipairs(self.rows) do if r.id == id then return r end end end
@@ -171,6 +174,7 @@ function UI.submenu(l, m, o) return row("submenu", l, o, { menu = m }) end
 function UI.header(l) return row("header", l, nil, {}) end
 function UI.page(o)
     local p = { title = o.title, tabs = {}, on_open = o.on_open, on_key = o.on_key, tab = 1 }
+    menu = menu or p
     function p:add_tab(t)
         local rows = {}
         for i, r in ipairs(t.rows) do rows[i] = row(r.kind, r.label, r, {}) end
@@ -183,7 +187,8 @@ function UI.page(o)
 end
 function UI.close_all() open_page = nil end
 function UI.confirm(_, _, fn) game.asked = true fn(answer) end
-function UI.open_with(p, o) menu = p assert(o.key == "F12") end
+function UI.open_with(fn, o) menu_key = fn assert(o.key == "F12") end
+function UI.toggle_open(p) if open_page then open_page = nil else open_page = p end end
 function UI.notify(t) table.insert(tips, t) end
 function UI.tick() assert(in_tick) end
 function UI.busy() return open_page ~= nil end
@@ -497,4 +502,43 @@ key("F1", 1) assert(game.frozen.car)
 inside(unload, "reload")
 assert(not game.frozen.car and not game.focus and not game.invincible.ped2 and not game.invincible.car and not game.clock_stopped)
 assert(game.speed == 1 and not game.highest and game.belt == false and not game.kept.car, "your vehicle belongs to the game again")
+-- Story mode only. As soon as the game has multiplayer, everything is taken back and stays off until the next start.
+local function fresh()
+    game.multiplayer, game.shared, game.vehicle, game.loaded, game.waypoint, open_page, menu, tips = false, 0, "car", true, true, nil, nil, {}
+    keys.F1, keys.F3 = nil, nil
+    assert(loadfile("flamingo.luau"))()
+    run(1)
+end
+local function is_off(why)
+    assert(#tips == 1 and tips[1]:find("story mode only"), why)
+    assert(not game.invincible.ped2 and not game.invincible.car and not game.clock_stopped and not game.blind["ped2 police"], why)
+    assert(game.speed == 1 and not game.highest and game.max_wanted == 6 and game.cleaned, why)
+    local wanted, moved, given = 5, nil, #game.given
+    game.wanted, game.moved, open_page = wanted, moved, nil
+    menu_key() key("F1", 2) key("F3", 1)
+    assert(open_page == nil and game.wanted == 5 and game.moved == nil and #game.given == given and #tips == 1, why)
+    game.multiplayer, game.shared = false, 0
+    menu_key() run(1) assert(open_page == nil, "off until the game starts again")
+end
+for why, go in pairs({
+    ["the game has multiplayer"] = function() game.multiplayer = true end,
+    ["other players see this character"] = function() game.shared = 1 end,
+    ["no answer"] = function() game.multiplayer = nil end,
+}) do
+    fresh()
+    menu_key() assert(open_page == menu, "opens in story mode") menu_key() assert(open_page == nil and #tips == 0)
+    set("God Mode", true) set("Sneaky", true) set("Never Wanted", true) set("Indestructible", true) set("Stop the Clock", true) menu_key() set("Game Speed", "x2") menu_key() run(1)
+    assert(game.invincible.ped2 and game.invincible.car and game.clock_stopped and game.max_wanted == 0 and game.speed == 2)
+    game.cleaned = false
+    menu_key() go() run(0.1) assert(open_page == nil, "the menu closes")
+    is_off(why)
+end
+fresh() key("F1") game.loaded = false game.shared = 1 run(0.1) assert(not game.frozen.car, "never leaves you frozen")
+
+-- It never connects to anything, and uses nothing of VISE but this.
+local uses = { native = 1, input = 1, storage = 1, memory = 1, log = 1, on_tick = 1, on_unload = 1 }
+for line in io.lines("flamingo.luau") do
+    for word in line:gsub("%-%-.*", ""):gmatch("vise%.([%w_]+)") do assert(uses[word], "new use of VISE: " .. word) end
+end
+
 print("flamingo: all checks passed (" .. guns .. " guns)")
