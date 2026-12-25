@@ -1,4 +1,4 @@
--- Flamingo 1.1.1, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
+-- Flamingo 1.1.2, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
 -- https://github.com/BlackPaw21/Flamingo, MIT License, copyright (c) 2026 BlackPaw21
 --
 -- Install: put this file into VISE's scripts folder (VISE 0.9.10 or newer). Mangrove does it for you.
@@ -10,7 +10,7 @@
 -- Kept to syntax plain Lua 5.4 also accepts, so test_flamingo.lua can run it without the game.
 -- The UI kit runs the menu inside our own tick, so its rows may call the game directly.
 
-local NAME, VERSION = "Flamingo", "1.1.1"
+local NAME, VERSION = "Flamingo", "1.1.2"
 local KEY_MENU, KEY_TELEPORT, KEY_CLEAR_WANTED = "F12", "F1", "F3"
 local PAD_MENU = { "LB", "DPAD_RIGHT" }
 local STREAM_TIMEOUT_S = 12      -- the game may sit on a slow disk: allow a slow load
@@ -20,11 +20,40 @@ local MENU_SPEED = 0.01
 local PAUSE_CONTROLS = { 0xD82E0BD2, 0x4A903C11 }    -- INPUT_FRONTEND_PAUSE and INPUT_FRONTEND_PAUSE_ALTERNATE
 local NOBODY = string.rep("\0", 16)                  -- an empty handle
 local TRACKER = 0x8C570222                           -- the slot of the part that calls the police
-local ATTR_MAX_HEALTH, ATTR_MAX_STAMINA = 30, 31
+local ATTR_MAX_STAMINA = 31
 
 local H = require("vise_helpers")
 local Nav = require("world_nav")
 local UI = require("ui_kit")
+local Draw, Input = require("ui_kit_draw"), require("ui_kit_input")
+local COLORS = require("ui_kit_look").colors
+
+-- The kit draws at most 360 sprites a frame, and every letter is one: past that the text on the right just ends.
+-- So the round ends of a switch are two circles here (3 sprites, not 7) and the faintest lines are left out.
+-- test_flamingo.lua counts what every row needs.
+local round_rect, rect = Draw.round_rect, Draw.rect
+Draw.round_rect = function(x, y, w, h, r, c)
+    if w <= h or r < h / 2 - 0.01 then return round_rect(x, y, w, h, r, c) end
+    Draw.shape("circle", x, y, h, h, c)
+    Draw.shape("circle", x + w - h, y, h, h, c)
+    rect(x + h / 2, y, w - h, h, c)
+end
+Draw.rect = function(x, y, w, h, c, heading)
+    if c ~= COLORS.tab_edge and c ~= COLORS.list_line2 then rect(x, y, w, h, c, heading) end
+end
+
+-- The game's keyboard map also makes RB of Q and D-pad right of E. So Q went left and right at once,
+-- and E changed the value of the row it left. The pad press can outlast the key by a moment.
+local TWINS = { Q = { "tab_right", "E" }, E = { "right", "RIGHT" } }    -- what it also presses, and the key that means it
+local twin_left = { Q = 0, E = 0 }
+local poll = Input.poll
+Input.poll = function(dt)
+    poll(dt)
+    for key, twin in pairs(TWINS) do
+        twin_left[key] = vise.input.is_down(key) and 0.3 or twin_left[key] - dt
+        if twin_left[key] > 0 and not vise.input.is_down(twin[2]) then Input.consume(twin[1]) end
+    end
+end
 
 -- Names and hashes from ViceHook's menu/weaponlist.h (github.com/0x000NULL/vicehook). Its licence is at the end of this file.
 local GROUPS = {
@@ -211,9 +240,14 @@ local function is_story()
 end
 
 -- Says it on the row that was pressed, or as the game's own tip when no row was.
+local answered      -- the row with the newest answer: an older one goes, or the letters add up
 local function say(text, row)
     vise.log(NAME .. ": " .. (row and row.label .. ": " or "") .. text)
-    if row then row.badge = text else UI.notify(text) end
+    if not row then return UI.notify(text) end
+    row.badge = text
+    if row.weapon or row.place then return end      -- these always say what they are
+    if answered and answered ~= row then answered.badge = nil end
+    answered = row
 end
 
 -- The stars, and the heat that stays after them: what the police and witnesses know about you and your car.
@@ -366,6 +400,12 @@ local function has_weapon(hash)
     return ok and got == true
 end
 
+-- The game has two places for handguns and small SMGs, and lets a script raise the limit for long guns only.
+local function is_short(hash)
+    local ok, short = pcall(call, "WEAPON::_IS_WEAPON_A_SHORTARM", "u32->b", hash)
+    return ok and short == true
+end
+
 local function give_all(lists, row)
     if #gives > 0 then
         gives, give_row = {}, nil
@@ -383,9 +423,10 @@ end
 local function step_gives(dt)
     if giving then
         giving.left = giving.left - dt
-        local got = has_weapon(giving.row.weapon.hash)
+        local hash = giving.row.weapon.hash
+        local got = has_weapon(hash)
         if not got and giving.left > 0 then return end
-        say(got and "Owned" or "Not given", giving.row)
+        say(got and "Owned" or is_short(hash) and "Two handguns at most" or "Not given", giving.row)
         giving = nil
     end
     local r = table.remove(gives, 1)
@@ -686,28 +727,23 @@ local function choice(label, options, fn, desc)
     return UI.choice(label, names, 1, function(_, i) fn(options[i][2]) end, { desc = desc })
 end
 
-local function rank(label, attr, id)
-    return UI.slider(label, { id = id, min = 10, max = 500, step = 10, value = 100,
-        desc = "Goes into your save. 100 is a normal start value." }, function(v) if ped then set_rank(attr, v) end end)
-end
-
 local refresh
 page = UI.page({ title = NAME, tabs = {}, on_open = function() refresh() end, on_key = place_key })
 
 local player = page:add_tab({ name = "Player", rows = {
-    switch("God Mode", "god", "Nothing hurts you. It follows you from Jason to Lucia and back."),
-    switch("Sneaky", "sneaky", "Nobody notices you or anything you do, as if you were invisible. Switch it off for a mission that needs people to react."),
+    switch("God Mode", "god", "Nothing hurts you, as Jason or as Lucia."),
+    switch("Sneaky", "sneaky", "Nobody notices you. Some missions need it off."),
     switch("Infinite Stamina", "stamina", "Run, swim and climb without getting tired."),
     action("Heal", heal, "Fills your health."),
-    action("Fill Armour", armour, "Fills the vest you wear. Without a vest there is nothing to fill."),
-    UI.header("Limits"),
-    rank("Maximum Health", ATTR_MAX_HEALTH, "health"),
-    rank("Maximum Stamina", ATTR_MAX_STAMINA, "stamina_max"),
+    action("Fill Armour", armour, "Fills the vest you wear. Put one on first."),
+    -- The rank for health (30) exists too, but the maximum health stays the same whatever it is.
+    UI.slider("Maximum Stamina", { id = "stamina_max", min = 30, max = 100, step = 10, value = 100,
+        desc = "Goes into your save. The game allows 100 at most." }, function(v) if ped then set_rank(ATTR_MAX_STAMINA, v) end end),
     UI.header("Money"),
     action("Wallet + $10,000", function(r) add_wallet(10000, r) end,
-        "Cash in your pocket, up to the $20,000 that the game allows. Goes into your save."),
+        "Up to $20,000, the game's limit. Goes into your save."),
     action("Set Wallet to $20,000", fill_wallet,
-        "The most the game allows. With more in your pocket, shops can refuse your cash: this takes the rest away. Goes into your save."),
+        "Shops can refuse more than that. Goes into your save."),
     action("Bank + $100,000", function(r) add_bank(100000, r) end, "Money on your bank account. Goes into your save."),
 } })
 
@@ -715,15 +751,15 @@ local gun_lists = {}
 local weapon_rows = {
     switch("Infinite Ammo", "ammo", "Ammo never runs out and you never reload."),
     action("Give All Guns", function(r) give_all(gun_lists, r) end,
-        "Every gun, one after another. Press again to stop. You keep the weapons you have."),
+        "Every gun there is room for, one after another. Press again to stop. You keep the weapons you have."),
     UI.header("One by One"),
 }
 for _, g in ipairs(GROUPS) do
     local list
-    local rows = { action("Give All of These", function(r) give_all({ list }, r) end, "Press again to stop.") }
+    local rows = { action("Give All", function(r) give_all({ list }, r) end, "Press again to stop.") }
     for _, w in ipairs(g.list) do
         local row = action(w[1], function(r) table.insert(gives, r) end,
-            g.count > 1 and "Gives " .. g.count .. "." or "Adds it to your weapons.")
+            g.count > 1 and "Gives " .. g.count .. "." or "Adds it.")
         row.weapon = { hash = w[2], count = g.count }
         table.insert(rows, row)
     end
@@ -762,7 +798,7 @@ page:add_tab({ name = "Vehicle", rows = {
     action("Repair and Clean", function(r)
         local car = H.current_vehicle(ped)
         say(car and H.repair_vehicle(car) and "Like new" or "Get in a vehicle first", r)
-    end, "Fixes damage, washes off dirt and starts the engine."),
+    end, "Fixes it, washes it and starts the engine."),
     action("Turn Upright", function(r)
         local car = H.current_vehicle(ped)
         local ok, placed = false, false
@@ -773,13 +809,13 @@ page:add_tab({ name = "Vehicle", rows = {
     end, "Puts the vehicle back on its wheels."),
     UI.header("Your Vehicle"),
     action("Make This Mine", save_mine,
-        "Saves the vehicle you are in as your own, for good. It replaces the one you saved before. The police no longer see it as stolen."),
+        "Yours for good, and no longer stolen."),
     action("Spawn My Vehicle", spawn_mine,
-        "Puts your vehicle in front of you. Stand in the open. If it is gone you get a new one with the same paint and parts."),
-    UI.header("While You Drive"),
-    switch("Indestructible", "car_god", "No damage and no flat tyres for the vehicle you are in. Ends when you get out."),
-    switch("Endless Fuel", "fuel", "The tank of the vehicle you are in stays full."),
-    switch("Endless Nitrous", "nitrous", "Refills itself. Only for vehicles that have nitrous."),
+        "In front of you. Stand in the open."),
+    UI.header("Driving"),
+    switch("Indestructible", "car_god", "No damage or flat tyres while inside."),
+    switch("Endless Fuel", "fuel", "The tank stays full while you are inside."),
+    switch("Endless Nitrous", "nitrous", "Refills itself, if the car has it."),
     switch("Seatbelt", "seatbelt", "You never fly through the windscreen."),
 } })
 
@@ -793,14 +829,14 @@ local place_rows = {
 }
 for i = 1, PLACES do
     local row = action("Place " .. i, use_place,
-        "An empty place saves where you stand. A saved one takes you there, with the vehicle you are in. It shows how far away it is.")
+        "Empty: saves where you stand. Saved: takes you there.")
     row.place = i
     table.insert(place_rows, row)
 end
 local places = page:add_tab({ name = "Teleport", rows = place_rows })
 
 local world = page:add_tab({ name = "World", rows = {
-    UI.slider("Time of Day", { id = "hour", min = 0, max = 23, step = 1, value = 12, format = "%d:00",
+    UI.slider("Time of Day", { id = "hour", min = 0, max = 23, step = 1, value = 12, format = "%dh",
         desc = "Sets the game's clock." }, function(v) if ped then H.set_clock(v, 0, 0) end end),
     switch("Stop the Clock", "clock", "The time stays as it is."),
     choice("Weather", WEATHER, function(v) weather, weather_left = v, 0.6 end,
@@ -817,37 +853,30 @@ local world = page:add_tab({ name = "World", rows = {
 local function help(label, body, badge) return UI.action(label, nil, { badge = badge, detail = { body = body } }) end
 
 page:add_tab({ name = "Help", rows = {
-    help("About Flamingo",
-        "A light trainer for story mode only. It switches itself off in a game that has multiplayer, and never connects to anything.\n\n" ..
-        "It gives you weapons, health and money, handles the police, looks after your car, takes you anywhere on the map " ..
-        "and sets the time and the weather. It never touches the model, outfit or looks of your character.\n\nMade by **BlackPaw21**. A fan project, " ..
-        "not made or endorsed by Rockstar Games.", VERSION),
-    help("Using the Menu",
-        "Move with the arrows or the D-pad. Q and E, or LB and RB, change the tab.\n\n" ..
-        "Enter or A chooses. Left and right change a value. Backspace or B goes back. Escape or Start closes the menu.\n\n" ..
-        "The right side explains the row you are on. The answer to what you chose shows on the row itself.\n\n" ..
+    help("Flamingo", "For story mode only: it switches itself off in a game that has multiplayer, and never connects to anything.", VERSION),
+    help("Who Made It", "Made by **BlackPaw21**. A fan project, not made or endorsed by Rockstar Games."),
+    help("Your Looks", "Flamingo never touches the model, outfit or looks of your character."),
+    help("Moving", "Arrows or D-pad. Q and E, or LB and RB, change the tab. Left and right change a value.\n\n" ..
         "The game waits while the menu is open."),
-    help("Keys Without the Menu",
-        "**" .. KEY_MENU .. "** or LB + D-pad right opens and closes the menu.\n**" .. KEY_TELEPORT ..
-        "** teleports to the waypoint on your map.\n**" .. KEY_CLEAR_WANTED .. "** clears the wanted level and the heat.\n\n" ..
-        "To change them, open flamingo.luau in a text editor. They are near the top."),
-    help("Getting Weapons",
-        "Give All Guns hands you every gun, one after another. Or pick a group and choose single weapons.\n\n" ..
-        "Weapons you have show Owned. Choosing a thrown weapon again gives more of it.\n\n" ..
-        "You never lose a weapon you carry."),
-    help("Teleporting",
-        "Set a waypoint on the map and choose To the Waypoint. You stand still until the place has loaded, then you are there. " ..
-        "Your vehicle comes along.\n\n" ..
-        "Saved Places: choose an empty one to save where you stand, choose it later to go back. " ..
-        "Space or X empties it, F or Y saves over it.\n\nBack Again undoes the last teleport."),
-    help("What Stays",
-        "Weapons, money and the two limits go into your save. Keep a copy of it.\n\n" ..
-        "Saved places and your vehicle stay too.\n\nEvery switch, the weather and the game speed end with the game."),
-    help("If Something Is Wrong",
-        "**No** **ground** **found:** the map did not load in time. Try again, or put the waypoint on a road.\n\n" ..
-        "**Refused:** the game does not take that weapon now, for example in a mission.\n\n" ..
-        "**A** **mission** **is** **stuck:** set Traffic, People, Weather and Game Speed back to the first choice.\n\n" ..
-        "Report problems on github.com/BlackPaw21/Flamingo"),
+    help("Choosing", "Enter or A chooses. Backspace or B goes back. Escape or Start closes the menu.\n\n" ..
+        "The answer shows on the row itself."),
+    help("Shortcut Keys", "**" .. KEY_MENU .. "** or LB + D-pad right: the menu.\n**" .. KEY_TELEPORT ..
+        "**: to the waypoint.\n**" .. KEY_CLEAR_WANTED .. "**: clear the wanted level.\n\n" ..
+        "Edit flamingo.luau to change them."),
+    help("Two Handguns", "The game lets you carry two handguns or small SMGs: get rid of one for another. " ..
+        "Long guns have no such limit."),
+    help("Weapons You Have", "They show Owned, and you never lose one. Choosing a thrown weapon again gives more of it."),
+    help("Teleporting", "Set a waypoint on the map first. You stand still until the place has loaded. " ..
+        "Your vehicle comes along."),
+    help("Saved Places", "Choose an empty one to save where you stand, and again to go back.\n\n" ..
+        "Space or X empties it, F or Y saves over it."),
+    help("What Stays", "Weapons, money and maximum stamina go into your save: keep a copy of it. " ..
+        "Saved places and your vehicle stay too."),
+    help("What Ends", "Every switch, the weather and the game speed end with the game."),
+    help("No Ground Found", "The map did not load in time. Try again, or put the waypoint on a road."),
+    help("Weapon Refused", "The game does not take that weapon now, for example in a mission."),
+    help("Mission Stuck", "Set Traffic, People, Weather and Game Speed back to the first choice, and Sneaky off."),
+    help("Report a Problem", "On github.com/BlackPaw21/Flamingo"),
     help("Thanks",
         "**VISE** runs it and draws the menu.\n**ViceHook** has the weapon list."),
 } })
@@ -864,11 +893,9 @@ refresh = function()
         if r.place then show_place(r, pos) end
     end
     if not ped then return end
-    for id, attr in pairs({ health = ATTR_MAX_HEALTH, stamina_max = ATTR_MAX_STAMINA }) do
-        local v = get_rank(attr)
-        player:get(id).disabled = v == nil
-        if v then player:set_value(id, v) end
-    end
+    local rank = get_rank(ATTR_MAX_STAMINA)
+    player:get("stamina_max").disabled = rank == nil
+    if rank then player:set_value("stamina_max", rank) end
     local ok, stars = H.get_wanted_level(ped)
     if ok then police:set_value("stars", stars) end
     local ok_c, hour = H.get_clock()

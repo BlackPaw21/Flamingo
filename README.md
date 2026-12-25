@@ -22,8 +22,8 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 
 | Tab | Options |
 |---|---|
-| **Player** | God mode, Sneaky (nobody notices you), infinite stamina, heal, fill armour, maximum health and stamina, money for the wallet (up to the game's own $20,000) and the bank |
-| **Weapons** | 117 weapons, throwables, tools and sports items in 15 groups, one by one or all guns at once; infinite ammo. Shows which ones you own |
+| **Player** | God mode, Sneaky (nobody notices you), infinite stamina, heal, fill armour, maximum stamina, money for the wallet (up to the game's own $20,000) and the bank |
+| **Weapons** | 117 weapons, throwables, tools and sports items in 15 groups, one by one or all guns you have room for at once; infinite ammo. Shows which ones you own |
 | **Police** | Never wanted, any wanted level from 0 to 6 stars, clear the wanted level and the heat |
 | **Vehicle** | Your own vehicle: save it once, spawn it anywhere. Repair and clean, turn upright, indestructible, endless fuel, endless nitrous, seatbelt |
 | **Teleport** | To your waypoint, back again, and 8 places you save yourself. Your vehicle comes along |
@@ -84,7 +84,7 @@ The game waits while the menu is open: time all but stops, and goes on when you 
 ### Step by step
 
 - **Get weapons:** Weapons, then "Give All Guns". They come one after another; press again to stop. For a single one, open its group.
-  You never lose a weapon you carry.
+  You never lose a weapon you carry. The game has room for two handguns or small SMGs; only long guns can go beyond their limit.
 - **Teleport:** set a waypoint on the map and press F1. You stand still until the place has loaded, then you are there.
   "Back Again" on the Teleport tab undoes it.
 - **Save a place:** stand there, open Teleport and choose an empty place. Choose it later to go back. Each place shows how far away it is, and in which direction.
@@ -101,7 +101,7 @@ An update of Flamingo brings the normal keys back.
 
 ## Good to know
 
-- **Weapons, money, maximum health and maximum stamina go into your save.** Keep a copy of your save.
+- **Weapons, money and maximum stamina go into your save.** Keep a copy of your save.
 - Saved places and your own vehicle stay too. Every switch, the weather and the game speed end with the game.
 - God mode follows you between Jason and Lucia. The vehicle switches follow you into the next vehicle.
 - A new copy of your vehicle has the paint and parts, but not the old number plate text, dirt or damage.
@@ -118,6 +118,7 @@ An update of Flamingo brings the normal keys back.
 | F12 does nothing | Check that VISE is installed and that `flamingo.luau` is in `scripts`. VISE's own menu opens with Insert or F4 |
 | "No ground found there" | The map did not load in time. Try again, or put the waypoint on a road |
 | "Flamingo works in story mode only, so it is off now" | The game said that it is online, or did not answer. Start the game again and load your story |
+| "Two handguns at most" | The game has two places for handguns and small SMGs, and both are taken. Get rid of one, then try again |
 | "Refused" on a weapon | The game does not take it at the moment, for example in a mission |
 | "Your vehicle did not come" | There was no room for it. Go to a road or an open place and try again |
 | "This game build cannot run faster than normal" | Rockstar changed the game. Slow motion still works; faster speeds need a new version of Flamingo |
@@ -126,16 +127,20 @@ An update of Flamingo brings the normal keys back.
 
 Something else? [Open an issue](../../issues) and say what you chose and what happened.
 
-## State of version 1.1.1
+## State of version 1.1.2
 
-Fixed: the wallet stops at the $20,000 that the game allows. Version 1.1.0 could put more in it, and then shops can refuse your cash.
-"Set Wallet to $20,000" repairs such a wallet. It takes away what is above the limit.
+Fixed, after a first test in the running game:
 
-New in 1.1.0: your own vehicle, Sneaky, game speeds x1.5 and x2, and the story mode lock.
+- The explanations on the right were cut off in many rows, most of all in Vehicle and Help. They are shorter now, and Help has more, smaller parts.
+- On the keyboard, Q did nothing, and E could also change the value of the row you left.
+- "Maximum Health" is gone: it did nothing. "Maximum Stamina" ends at 100, the most the game allows.
+- A handgun you have no room for says "Two handguns at most".
 
-The logic is tested with a simulated game (`test_flamingo.lua`), and VISE's own checker accepts every call it makes.
-Version 1.0.1 ran in the game without errors. **The changes since then have not been tested in the running game yet.** Copy your save before you
-try them, and please report what does not work.
+**Worked in the running game:** the menu, Heal, the wallet and the bank, Give All Guns, the wanted level and clearing it, and the teleport to the waypoint.
+
+**Not tested in the running game yet:** the fixes above in their final form, God mode under fire, Sneaky, Never Wanted, Infinite Ammo, everything on
+the Vehicle and World tabs, saved places and Back Again. Their logic is tested with a simulated game (`test_flamingo.lua`), and VISE's own checker accepts
+every call Flamingo makes. Copy your save before you try them, and please report what does not work.
 
 ## For developers
 

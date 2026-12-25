@@ -2,7 +2,7 @@
 -- Run from this folder:  lua test_flamingo.lua
 local in_tick, tick, unload = false
 local keys, down, store, tips = {}, {}, {}, {}
-local game = { wallet = 500, multiplayer = false, shared = 0, ped = "ped1", health = 40, wanted = 3, ranks = { [30] = 100, [31] = 100 }, owned = {}, given = {},
+local game = { wallet = 500, multiplayer = false, shared = 0, ped = "ped1", health = 40, wanted = 3, ranks = { [31] = 90 }, owned = {}, given = {},
     ground = 25, loaded = true, waypoint = true, accept = 1, invincible = {}, frozen = {}, max_wanted = 6,
     blind = {}, cars = {}, parts = {}, kept = {}, owned_car = {}, burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {} }
 
@@ -43,10 +43,11 @@ local natives = {
     ["ATTRIBUTE::GET_ATTRIBUTE_RANK"] = function(_, a) return game.ranks[a] end,
     ["ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK"] = function(_, a, v) game.ranks[a] = v end,
     ["WEAPON::HAS_PED_GOT_WEAPON"] = function(_, h) return game.owned[h] == true end,
+    ["WEAPON::_IS_WEAPON_A_SHORTARM"] = function(h) return h == 0x7F0243FE end,
     ["VISE::_GIVE_ITEM_TO_PED"] = function(_, h, count, fit)
         assert(fit == 0, "must never drop or delete a weapon the player has")
         table.insert(game.given, { h, count })
-        if game.accept == 1 then game.owned[h] = true end
+        if game.accept == 1 and h ~= game.no_room then game.owned[h] = true end
         return game.accept
     end,
     ["VISE::_ADD_CASH"] = function(_, n) if game.wallet >= 0 then game.wallet = game.wallet + n end return game.wallet end,
@@ -195,6 +196,17 @@ function UI.busy() return open_page ~= nil end
 
 package.preload.vise_helpers = function() return H end
 package.preload.ui_kit = function() return UI end
+local pieces, consumed = 0, {}
+local Draw = {
+    rect = function() pieces = pieces + 1 end,
+    shape = function() pieces = pieces + 1 end,
+    round_rect = function() pieces = pieces + 7 end,
+}
+local Input = { poll = function() consumed = {} end, consume = function(a) consumed[a] = true end }
+local COLORS = { tab_edge = {}, list_line2 = {} }
+package.preload.ui_kit_draw = function() return Draw end
+package.preload.ui_kit_input = function() return Input end
+package.preload.ui_kit_look = function() return { colors = COLORS } end
 package.preload.world_nav = function()
     return { resolve_ground_z = native(function(_, _, _, fallback)
         if game.ground then return game.ground, true end
@@ -281,12 +293,64 @@ for _, tab in ipairs(menu.tabs) do
     end
 end
 
+-- Q is also RB and E is also D-pad right: only the tab may change, also a moment after the key is up
+Input.poll(0.03) assert(not next(consumed))
+down.Q = true Input.poll(0.03) assert(consumed.tab_right and not consumed.right)
+down.Q = nil Input.poll(0.03) assert(consumed.tab_right, "the pad press can outlast the key")
+for _ = 1, 12 do Input.poll(0.03) end assert(not consumed.tab_right)
+down.E = true Input.poll(0.03) assert(consumed.right and not consumed.tab_right)
+down.E = nil down.RIGHT = true Input.poll(0.03) assert(not consumed.right, "the real key right after it must count")
+down.RIGHT = nil for _ = 1, 12 do Input.poll(0.03) end assert(not next(consumed))
+
+-- The kit draws 360 sprites a frame, a letter is one, and then the text just ends. A switch costs 3 for a pill, not 7.
+Draw.round_rect(0, 0, 62, 28, 14) assert(pieces == 3)
+Draw.round_rect(0, 0, 62, 28, 4) assert(pieces == 10, "only full pills are drawn the short way")
+pieces = 0 Draw.rect(0, 0, 1, 1, COLORS.tab_edge) Draw.rect(0, 0, 1, 1, COLORS.list_line2) assert(pieces == 0)
+Draw.rect(0, 0, 1, 1, {}) assert(pieces == 1)
+do
+    local function letters(t) return #(t or ""):gsub("[%s*]", "") end
+    local BADGE = 18                                -- the longest answer: "Get in a vehicle first"
+    -- Measured in the game: the frame round the list, and what a row's value needs
+    local FRAME, SUB_FRAME = 119, 44
+    local over = {}
+    local COST = { toggle = 17, slider = 7, choice = 12, action = 0, submenu = 0, header = -1 }
+    local SHORT = { Pistols = true, Revolvers = true, SMGs = true }
+    local function check(p, frame)
+        for _, tab in ipairs(p.tabs) do
+            local rows = tab.list.rows
+            local weapon = SHORT[p.title] and letters("Two handguns at most") or letters("Refused")
+            for i, r in ipairs(rows) do
+                if r.menu then check(r.menu, SUB_FRAME + 2 * letters(r.menu.title)) end
+                if r.kind ~= "header" then
+                    local need = frame + letters(r.label) + letters(r.detail and r.detail.body or r.desc)
+                    if r.place then need = need + 58 elseif not (r.detail or r.weapon) then need = need + (p == menu and BADGE or letters("Stopped")) end
+                    local most = 0                  -- of all parts of the list that show this row
+                    for from = 1, i do
+                        local sum, high, n = 0, 0, from
+                        while rows[n] do
+                            high = high + (rows[n].kind == "header" and 1.4 or 1)
+                            if high > 10.3 then break end
+                            sum = sum + letters(rows[n].label) + COST[rows[n].kind] + 1 + (rows[n].place and 6 or 0)
+                                + (rows[n].weapon and weapon or 0)
+                            n = n + 1
+                        end
+                        if n > i then most = math.max(most, sum) end
+                    end
+                    if need + most > 360 then table.insert(over, p.title .. " / " .. r.label .. " " .. need + most) end
+                end
+            end
+        end
+    end
+    check(menu, FRAME)
+    assert(#over == 0, "their text would be cut: " .. table.concat(over, ", "))
+end
+
 -- Player
 open()
-assert(find("Maximum Health").value == 100 and find("Wanted Level").value == 3 and find("Time of Day").value == 7)
+assert(find("Maximum Stamina").value == 90 and find("Wanted Level").value == 3 and find("Time of Day").value == 7)
 assert(press("Heal") == "Healed" and game.health == 200)
 assert(press("Fill Armour"):find("vest"))
-set("Maximum Health", 110) assert(game.ranks[30] == 110)
+set("Maximum Stamina", 100) assert(game.ranks[31] == 100 and find("Maximum Stamina").max == 100, "the game allows 100 at most")
 game.ranks[31] = 0
 open() assert(find("Maximum Stamina").disabled, "an unexpected rank switches the slider off")
 local r, list = find("Maximum Stamina")
@@ -302,6 +366,7 @@ assert(press("Set Wallet to $20,000") == "$20000 now")
 game.wallet = -1
 assert(press("Wallet + $10,000") == "Not ready" and press("Set Wallet to $20,000") == "Not ready" and game.wallet == -1)
 open() assert(find("Heal").badge == nil, "old answers go when the menu opens again")
+assert(press("Heal") == "Healed" and press("Fill Armour") and find("Heal").badge == nil, "only the newest answer stays")
 set("God Mode", true) assert(game.invincible.ped1)
 game.ped = "ped2" run(0.1)
 assert(game.invincible.ped2 and not game.invincible.ped1, "god mode must follow the character switch")
@@ -348,11 +413,18 @@ assert(guns == 57 and find("Give All Guns").badge == "Done", guns)
 press("Give All Guns") run(20) assert(#game.given == guns, "weapons already owned must be skipped")
 local pistols, melee = find("Pistols").menu, find("Melee").menu
 open(pistols) assert(find("Pistol", pistols).badge == "Owned")
+for row, says in pairs({ ["Pistol"] = "Two handguns at most", ["Klose K17 Pistol"] = "Not given" }) do
+    local r = find(row, pistols)
+    game.no_room = r.weapon.hash
+    game.owned[game.no_room] = nil
+    press(row, pistols) run(3) assert(r.badge == says, row .. ": " .. tostring(r.badge))
+end
+game.no_room = nil
 game.accept = 0
 assert(press("Machete", melee) == "Refused")
 game.accept = 1
-press("Give All of These", melee) press("Give All of These", melee) run(5)
-assert(find("Give All of These", melee).badge == "Stopped" and #game.given < guns + 10, "a second press stops it")
+press("Give All", melee) press("Give All", melee) run(5)
+assert(find("Give All", melee).badge == "Stopped" and #game.given < guns + 10, "a second press stops it")
 press("Machete", melee) assert(find("Machete", melee).badge == "Owned")
 local thrown = find("Thrown").menu
 press("Molotov", thrown) press("Molotov", thrown) assert(#game.given >= guns + 3, "thrown weapons can be topped up")
