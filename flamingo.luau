@@ -1,4 +1,4 @@
--- Flamingo 1.2.0, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
+-- Flamingo 1.3.0, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
 -- https://github.com/BlackPaw21/Flamingo, MIT License, copyright (c) 2026 BlackPaw21
 --
 -- Install: put this file into VISE's scripts folder (VISE 0.9.10 or newer). Mangrove does it for you.
@@ -10,7 +10,7 @@
 -- Kept to syntax plain Lua 5.4 also accepts, so test_flamingo.lua can run it without the game.
 -- The UI kit runs the menu inside our own tick, so its rows may call the game directly.
 
-local NAME, VERSION = "Flamingo", "1.2.0"
+local NAME, VERSION = "Flamingo", "1.3.0"
 local KEY_MENU, KEY_TELEPORT, KEY_CLEAR_WANTED = "F12", "F1", "F3"
 local PAD_MENU = { "LB", "DPAD_RIGHT" }
 local STREAM_TIMEOUT_S = 12      -- the game may sit on a slow disk: allow a slow load
@@ -24,7 +24,7 @@ local TRACKER = 0x8C570222                           -- the slot of the part tha
 local H = require("vise_helpers")
 local Nav = require("world_nav")
 local UI = require("ui_kit")
-local Draw, Input = require("ui_kit_draw"), require("ui_kit_input")
+local Draw, Input, Parts = require("ui_kit_draw"), require("ui_kit_input"), require("ui_kit_parts")
 local COLORS = require("ui_kit_look").colors
 
 -- The kit draws at most 360 sprites a frame, and every letter is one: past that the text on the right just ends.
@@ -39,6 +39,25 @@ Draw.round_rect = function(x, y, w, h, r, c)
 end
 Draw.rect = function(x, y, w, h, c, heading)
     if c ~= COLORS.tab_edge and c ~= COLORS.list_line2 then rect(x, y, w, h, c, heading) end
+end
+
+-- The game's own picture of a weapon, under its text on the right. The game loads it when it is first asked for, which takes
+-- a moment, and has room for 100 of them, so only the one on show is kept.
+local PICTURE_Y, PICTURE_H = 340, 320
+local shown                      -- the key of the picture on show
+local function show_picture(key, x, shape)
+    if shown and key ~= shown then vise.gameui.texture_set_release(shown) end
+    shown = key
+    if not key or not vise.gameui.texture_set(key) or Draw.state.skipped then return end
+    local w, h = PICTURE_H * (shape or 1) / Draw.width(), PICTURE_H / 1080
+    pcall(vise.native.call, "GRAPHICS::_DRAW_SPRITE_WITH_UV", "u64,u64,f32,f32,f32,f32,f32,i32,i32,i32,i32,f32,f32,f32,f32->",
+        key, key, x / Draw.width() + w / 2, PICTURE_Y / 1080 + h / 2, w, h, 0, 255, 255, 255,
+        math.floor(Draw.state.alpha * 255 + 0.5), 0, 0, 1, 1)
+end
+local page_detail = Parts.page_detail
+Parts.page_detail = function(d, x)
+    page_detail(d, x)
+    show_picture(d.picture, x, d.shape)
 end
 
 -- The game's keyboard map also makes RB of Q and D-pad right of E. So Q went left and right at once,
@@ -57,153 +76,156 @@ Input.poll = function(dt)
 end
 
 -- Names and hashes from ViceHook's menu/weaponlist.h (github.com/0x000NULL/vicehook). Its licence is at the end of this file.
+-- Third: the key of the game's own picture of it, from ViceHook's menu/nativepictures.h. Only the key, no picture is in here,
+-- and without its 0x, because VISE's script check takes every such number for a call of the game.
+-- Fourth: how many times wider than high the picture is, when it is not square. Four weapons have no picture.
 local GROUPS = {
     { title = "Pistols", gun = true, count = 1, list = {
-        { "Duke 1922 Pistol", 0x63701876 },
-        { "Fairview Kalinga .50", 0x29EB8AE0 },
-        { "Girardi ES9 Pistol", 0x362C337E },
-        { "Klose K17 MCD Pistol", 0x58A6DAA2 },
-        { "Klose K17 Pistol", 0x5875B5DC },
+        { "Duke 1922 Pistol", 0x63701876, "A065CBB863A2A541" },
+        { "Fairview Kalinga .50", 0x29EB8AE0, "F608BA391808452D" },
+        { "Girardi ES9 Pistol", 0x362C337E, "29F45D1CA0261D0D" },
+        { "Klose K17 MCD Pistol", 0x58A6DAA2, "7D16612A59DC78C1" },
+        { "Klose K17 Pistol", 0x5875B5DC, "D4088950DC370E89" },
         { "Pistol", 0x7F0243FE },
-        { "Schlamm DRX Pistol", 0x9FCAD864 },
-        { "Scorpio Nipper .38", 0xA0F6D6A7 },
+        { "Schlamm DRX Pistol", 0x9FCAD864, "C52CBA11016DA743" },
+        { "Scorpio Nipper .38", 0xA0F6D6A7, "3CDB1BD346BBF5D1" },
     } },
     { title = "Revolvers", gun = true, count = 1, list = {
-        { "Duke Mustang .357 Revolver", 0x63900E61 },
-        { "Hawk & Little .38", 0xB0942FB7 },
-        { "Hawk & Little Morgan", 0x796A1F2A },
-        { "Scorpio Akulus Revolver", 0xA96D4140 },
-        { "Wortham WCR1", 0x40C2BFB8 },
+        { "Duke Mustang .357 Revolver", 0x63900E61, "D8E16398D7A2A2E9" },
+        { "Hawk & Little .38", 0xB0942FB7, "03245BAC152460E1" },
+        { "Hawk & Little Morgan", 0x796A1F2A, "2E77F6F96A29ADE1" },
+        { "Scorpio Akulus Revolver", 0xA96D4140, "F35F6D13097B50D3" },
+        { "Wortham WCR1", 0x40C2BFB8, "5A8828D4DE5B20C0" },
     } },
     { title = "SMGs", gun = true, count = 1, list = {
-        { "AdB PD-90", 0x78F78BAD },
-        { "BZI Vatra", 0x5EA6E528 },
-        { "Deever Tech DSG SMG", 0x3B209582 },
-        { "Schlamm DW-9 SMG", 0x42A2194A },
-        { "Vom Feuer VF5", 0x9B877501 },
-        { "Vom Feuer VF5C", 0xEDDA1BF8 },
-        { "Wortham W-10", 0x241C85A2 },
-        { "Zhang Wu Type 9", 0x817F229B },
+        { "AdB PD-90", 0x78F78BAD, "5A449E40013E8227", 2 },
+        { "BZI Vatra", 0x5EA6E528, "C2F28D82AD38ABDC", 2 },
+        { "Deever Tech DSG SMG", 0x3B209582, "3B4B26E757C11C38", 2 },
+        { "Schlamm DW-9 SMG", 0x42A2194A, "86ABB31FD9DFDB9A", 2 },
+        { "Vom Feuer VF5", 0x9B877501, "806F4AE05A557B93", 2 },
+        { "Vom Feuer VF5C", 0xEDDA1BF8, "E5994AB68C0D5C4B", 2 },
+        { "Wortham W-10", 0x241C85A2, "3049C80DA0CE7E14", 2 },
+        { "Zhang Wu Type 9", 0x817F229B, "8743C86CDA6AD42E", 2 },
     } },
     { title = "Shotguns", gun = true, count = 1, list = {
-        { "Fortune & Son Gorse 425", 0x73C0E6BD },
-        { "Fortune & Son Moreland 850", 0xF238661C },
-        { "Girardi AZ1200 Shotgun", 0x2E40179C },
-        { "Girardi Super400 Shotgun", 0xA4C51AAE },
-        { "Girardi Verro Shotgun", 0x218CBD7D },
-        { "Goodwin Comshot 12", 0x8A47693C },
-        { "Kozlov KVGA-12", 0x62315124 },
-        { "Mason & Keen Longshot", 0x6EE185AC },
-        { "Mason & Keen Shortstraw", 0xDD26FA33 },
+        { "Fortune & Son Gorse 425", 0x73C0E6BD, "055171CFAF03BF02", 2 },
+        { "Fortune & Son Moreland 850", 0xF238661C, "F539EDA79B4BA5CD", 2 },
+        { "Girardi AZ1200 Shotgun", 0x2E40179C, "448C1ADA49161F3F", 2 },
+        { "Girardi Super400 Shotgun", 0xA4C51AAE, "319E627B8BAB7B85", 2 },
+        { "Girardi Verro Shotgun", 0x218CBD7D, "6E858DB58F5A2BED", 2 },
+        { "Goodwin Comshot 12", 0x8A47693C, "1E27BEC08C5BE4EC", 2 },
+        { "Kozlov KVGA-12", 0x62315124, "2E7F9E0200D7712F", 2 },
+        { "Mason & Keen Longshot", 0x6EE185AC, "F94EFA1F1FCF19C9", 2 },
+        { "Mason & Keen Shortstraw", 0xDD26FA33, "EA117C62DBA42440", 2 },
         { "Shotgun", 0xE33BF980 },
-        { "Shrewsbury Drifter Shotgun", 0x3A7F4DE1 },
-        { "Shrewsbury Hobo Shotgun", 0xF6A49C8C },
+        { "Shrewsbury Drifter Shotgun", 0x3A7F4DE1, "1C0632D580F7CD0A", 2 },
+        { "Shrewsbury Hobo Shotgun", 0xF6A49C8C, "3386BBCA0273B2D2", 2 },
     } },
     { title = "Assault rifles", gun = true, count = 1, list = {
-        { "AdB FRA", 0xD20C3144 },
+        { "AdB FRA", 0xD20C3144, "D2384D96D1BCCE0D", 2 },
         { "Assault Rifle", 0xA13BCF8E },
-        { "Duke 556 Assault Rifle", 0x298D4E30 },
-        { "Hillinger Heathen", 0x1CDD313E },
-        { "Kozlov Hind Assault Rifle", 0x01B42DD9 },
-        { "Kozlov KZ-59", 0x5DD5E66D },
-        { "Vom Feuer VF-G1", 0xB371B958 },
+        { "Duke 556 Assault Rifle", 0x298D4E30, "A214196A68DBA913", 2 },
+        { "Hillinger Heathen", 0x1CDD313E, "B4FFA0A94152FA55", 2 },
+        { "Kozlov Hind Assault Rifle", 0x01B42DD9, "0484A1DB4AF846DF", 2 },
+        { "Kozlov KZ-59", 0x5DD5E66D, "1594E53EA8AC7D61", 2 },
+        { "Vom Feuer VF-G1", 0xB371B958, "B3E52EB86C1CE4B4", 2 },
     } },
     { title = "Tactical rifles", gun = true, count = 1, list = {
-        { "Hawk & Little Mediator", 0xE685E32F },
-        { "Hillinger M306", 0xACBF3E81 },
-        { "Hillinger M306 TMR", 0xCF339C0D },
-        { "Wortham W-14", 0x77080F3E },
-        { "Wortham W-22", 0x5694B416 },
+        { "Hawk & Little Mediator", 0xE685E32F, "149F71498D2A65E0", 2 },
+        { "Hillinger M306", 0xACBF3E81, "DE55216BE51CAC80", 2 },
+        { "Hillinger M306 TMR", 0xCF339C0D, "C0BFD40F313BCA08", 2 },
+        { "Wortham W-14", 0x77080F3E, "EAEC6451D9E57175", 2 },
+        { "Wortham W-22", 0x5694B416, "40EA16FC1E663A24", 2 },
     } },
     { title = "Sniper rifles", gun = true, count = 1, list = {
-        { "Fairview FF-50", 0xF6F083A9 },
-        { "Fairview FF-SR", 0x2F824957 },
-        { "Fortune & Son Laird 350", 0x13A8DC79 },
-        { "Shrewsbury SM-69", 0x3DB03763 },
-        { "Shrewsbury SMS-01", 0xC4E9D4ED },
+        { "Fairview FF-50", 0xF6F083A9, "4705F9A4F47D3414", 2 },
+        { "Fairview FF-SR", 0x2F824957, "553321006931913B", 2 },
+        { "Fortune & Son Laird 350", 0x13A8DC79, "36F17A57A308011E", 2 },
+        { "Shrewsbury SM-69", 0x3DB03763, "2174427A56FF6BCA", 2 },
+        { "Shrewsbury SMS-01", 0xC4E9D4ED, "EE33E7BD9AA5EF8D", 2 },
     } },
     { title = "Machine guns", gun = true, count = 1, list = {
-        { "AdB M350", 0xD1882243 },
-        { "Goodwin LMG 6", 0xF2FB85F4 },
+        { "AdB M350", 0xD1882243, "405EB52EB289F993", 2 },
+        { "Goodwin LMG 6", 0xF2FB85F4, "2FCEFFB2310F5BAD", 2 },
     } },
     { title = "Launchers", gun = true, count = 1, list = {
-        { "Arras Bullhead", 0x9C7767FE },
-        { "Deever Tech GLR40", 0x7115D13A },
-        { "Hauners H-AT (H-AT Launcher) 1", 0x1FEF3CBD },
-        { "Hauners H-AT (H-AT Launcher) 2", 0x5DDF8E20 },
-        { "Hillinger Boomer", 0x9A605B86 },
+        { "Arras Bullhead", 0x9C7767FE, "45BDB927943642CB", 2 },
+        { "Deever Tech GLR40", 0x7115D13A, "9417C3FD560C702E", 2 },
+        { "Hauners H-AT (H-AT Launcher) 1", 0x1FEF3CBD, "A3F4506D4B50CE39", 2 },
+        { "Hauners H-AT (H-AT Launcher) 2", 0x5DDF8E20, "A3F4506D4B50CE39", 2 },
+        { "Hillinger Boomer", 0x9A605B86, "B2D6997EBA7D0625", 2 },
     } },
     { title = "Thrown", gun = false, count = 10, list = {
-        { "Flash Grenade", 0x82ACE2D4 },
-        { "Frag Grenade", 0xC24E18BF },
-        { "Molotov", 0x517AB3F0 },
-        { "Sticky Bomb", 0x25EAE03C },
+        { "Flash Grenade", 0x82ACE2D4, "A263F3D7B0FC30FD" },
+        { "Frag Grenade", 0xC24E18BF, "5DB88ED5A78FCE29" },
+        { "Molotov", 0x517AB3F0, "9FD46B264FA6FA8D" },
+        { "Sticky Bomb", 0x25EAE03C, "C3699CB10F752C89" },
     } },
     { title = "Special", gun = false, count = 1, list = {
-        { "Arras Flasher", 0xCECD88AB },
-        { "Coil Shocker", 0xF591E1D5 },
+        { "Arras Flasher", 0xCECD88AB, "875C789BC2A45658" },
+        { "Coil Shocker", 0xF591E1D5, "3B613984B5A78FAF" },
     } },
     { title = "Melee", gun = false, count = 1, list = {
-        { "Aluminum Bat", 0xA856495A },
-        { "Baseball Bat", 0x29E48687 },
-        { "Baton", 0x304358ED },
-        { "Brass Knuckles", 0xE9578D10 },
-        { "Bushcraft Knife", 0x8D6185FC },
-        { "Chef's Knife", 0x98E79C22 },
-        { "Claw Hammer (Hammer) 1", 0x3BB4EDF6 },
-        { "Claw Hammer (Hammer) 2", 0xF59F9D17 },
-        { "Claw Hammer (Hammer) 3", 0x573FE73A },
-        { "Cleaver", 0xD5B28DE0 },
-        { "Club Hammer", 0x92B24A47 },
-        { "Combat Knife", 0x4969611C },
-        { "Crowbar", 0xD39BACD9 },
-        { "Diving Knife", 0xEC26DA4A },
-        { "EDC Knife", 0xBB98E9A9 },
-        { "Fillet Knife", 0x1F1A340C },
-        { "Hunting Knife", 0x6B992EEE },
-        { "Machete", 0xED6E6008 },
-        { "Mallet", 0x72E7B75C },
-        { "Pipe", 0x2EDAFB4B },
-        { "Pipe Wrench (Wrench) 1", 0xDC972F17 },
-        { "Pipe Wrench (Wrench) 2", 0x2ADA4BA0 },
-        { "Pool Cue", 0x25DCBACC },
-        { "Shovel (01a)", 0xFB1F3128 },
-        { "Shovel (02a) 1", 0x57DF654F },
-        { "Shovel (02a) 2", 0xCD41EFD4 },
-        { "Sledgehammer", 0x027DF103 },
-        { "Spade", 0x44B3E022 },
-        { "Survival Knife", 0xA17B7528 },
-        { "Switchblade", 0x3DEF9F33 },
-        { "Torque Wrench", 0xC64CC482 },
-        { "Vegetable Knife", 0x8A545EC9 },
-        { "Wrench", 0x6531E559 },
+        { "Aluminum Bat", 0xA856495A, "7F3120FBE6C17119", 2 },
+        { "Baseball Bat", 0x29E48687, "FB03B9530FE97961", 2 },
+        { "Baton", 0x304358ED, "25F7E15BB92E4F4A", 2 },
+        { "Brass Knuckles", 0xE9578D10, "B18FED5D509CF737" },
+        { "Bushcraft Knife", 0x8D6185FC, "56403E51FC305FD9" },
+        { "Chef's Knife", 0x98E79C22, "5981500BE7A16AF6" },
+        { "Claw Hammer (Hammer) 1", 0x3BB4EDF6, "51DAE9904314692F" },
+        { "Claw Hammer (Hammer) 2", 0xF59F9D17, "51DAE9904314692F" },
+        { "Claw Hammer (Hammer) 3", 0x573FE73A, "380182E26DE9BE69", 2 },
+        { "Cleaver", 0xD5B28DE0, "4ECF58387FAF1EA2" },
+        { "Club Hammer", 0x92B24A47, "89B4DEFC20766852" },
+        { "Combat Knife", 0x4969611C, "7843979D3AC0517F" },
+        { "Crowbar", 0xD39BACD9, "AA8C63A1D6F91095", 2 },
+        { "Diving Knife", 0xEC26DA4A, "FF98980774FE9C63" },
+        { "EDC Knife", 0xBB98E9A9, "58035B3FA0D36B6C" },
+        { "Fillet Knife", 0x1F1A340C, "B1BF96A705D2544D" },
+        { "Hunting Knife", 0x6B992EEE, "8628420CD1CE12AE" },
+        { "Machete", 0xED6E6008, "35033DB14F5A016E", 2 },
+        { "Mallet", 0x72E7B75C, "2AFCE452B69FF5C2" },
+        { "Pipe", 0x2EDAFB4B, "A72BF84090CFA2FC", 2 },
+        { "Pipe Wrench (Wrench) 1", 0xDC972F17, "109EAA8BD63BF1B6" },
+        { "Pipe Wrench (Wrench) 2", 0x2ADA4BA0, "987928894D1E2D2E", 2 },
+        { "Pool Cue", 0x25DCBACC, "0FFFD4B6D3A371D3", 2 },
+        { "Shovel (01a)", 0xFB1F3128, "7875C7574E1F90A3", 2 },
+        { "Shovel (02a) 1", 0x57DF654F, "00C5F554F797FB25", 2 },
+        { "Shovel (02a) 2", 0xCD41EFD4, "6AD5630E805DE3E2", 2 },
+        { "Sledgehammer", 0x027DF103, "C7EA9BC5D7EEE228", 2 },
+        { "Spade", 0x44B3E022, "05FA1544347F2D21", 2 },
+        { "Survival Knife", 0xA17B7528, "2A18033E9B69B874" },
+        { "Switchblade", 0x3DEF9F33, "77AC16EF09D0A08D" },
+        { "Torque Wrench", 0xC64CC482, "7CC39510DF651868" },
+        { "Vegetable Knife", 0x8A545EC9, "6DF98F68818DCAB7" },
+        { "Wrench", 0x6531E559, "0A2D92079C66B02C" },
     } },
     { title = "Tools", gun = false, count = 1, list = {
         { "Binoculars (default)", 0x9B1C613C },
-        { "Binoculars (hightech)", 0xA120AF7B },
-        { "Camera", 0xA6023444 },
-        { "Flashlight", 0xEBA4BBDE },
-        { "Gas Can", 0xA2FB1CAE },
-        { "Metal Detector", 0xD17E2826 },
+        { "Binoculars (hightech)", 0xA120AF7B, "0C1172252AB59C12" },
+        { "Camera", 0xA6023444, "97E2F0503A9F91DE" },
+        { "Flashlight", 0xEBA4BBDE, "C4BD3E5E103C3920" },
+        { "Gas Can", 0xA2FB1CAE, "C195488543E5143A" },
+        { "Metal Detector", 0xD17E2826, "5A431E2067CA6D95", 2 },
     } },
     { title = "Sports", gun = false, count = 1, list = {
-        { "Basketball", 0x665A20B5 },
-        { "Fishing Rod", 0xCCCA787D },
-        { "Football", 0x300AEA9F },
-        { "Golf Club (Driver)", 0x0208AC5F },
-        { "Golf Club (Iron)", 0x2B14D923 },
-        { "Golf Club (Putter)", 0x1D1EABBB },
-        { "Golf Club (Wedge)", 0x6D3C24F6 },
-        { "Tennis Racket", 0x7B806ACE },
-        { "Volleyball", 0xC35C9BF1 },
-        { "Wheee Disc", 0x48281305 },
+        { "Basketball", 0x665A20B5, "A35CF169267CA5EC" },
+        { "Fishing Rod", 0xCCCA787D, "457D00B6159906D2", 2 },
+        { "Football", 0x300AEA9F, "3AC59655B6AE8FE2" },
+        { "Golf Club (Driver)", 0x0208AC5F, "7B5D1ECCE954BB67", 2 },
+        { "Golf Club (Iron)", 0x2B14D923, "DDF9FCAAB86696A1", 2 },
+        { "Golf Club (Putter)", 0x1D1EABBB, "3A99760567D08B64", 2 },
+        { "Golf Club (Wedge)", 0x6D3C24F6, "64C592969CD36DA9", 2 },
+        { "Tennis Racket", 0x7B806ACE, "006DDFF2BB2B41F2", 2 },
+        { "Volleyball", 0xC35C9BF1, "898ED811D69DCA6C" },
+        { "Wheee Disc", 0x48281305, "1F3B3EA39307FD58" },
     } },
     { title = "Other", gun = false, count = 1, list = {
-        { "Easter Egg", 0xB77A8708 },
-        { "Girardi ES18 Pistol", 0xB46F4EFE },
-        { "Golf Club", 0x74FBF8D2 },
-        { "Mini Football", 0x9BFBEA47 },
-        { "Wrench", 0x535741A4 },
+        { "Easter Egg", 0xB77A8708, "5A6E9C96BF3DB89B" },
+        { "Girardi ES18 Pistol", 0xB46F4EFE, "E6A4BDC58455201E" },
+        { "Golf Club", 0x74FBF8D2, "8881F24B3AC9FEC8", 2 },
+        { "Mini Football", 0x9BFBEA47, "430623630D00D0D1" },
+        { "Wrench", 0x535741A4, "5D83D63F24BAC900" },
     } },
 }
 
@@ -781,8 +803,8 @@ for _, g in ipairs(GROUPS) do
     local list
     local rows = { action("Give All", function(r) give_all({ list }, r) end, "Press again to stop.") }
     for _, w in ipairs(g.list) do
-        local row = action(w[1], function(r) table.insert(gives, r) end,
-            g.count > 1 and "Gives " .. g.count .. "." or "Adds it.")
+        local row = action(w[1], function(r) table.insert(gives, r) end)
+        row.detail = { body = g.count > 1 and "Gives " .. g.count .. "." or "Adds it.", picture = w[3] and "0x" .. w[3], shape = w[4] }
         row.weapon = { hash = w[2], count = g.count }
         table.insert(rows, row)
     end
@@ -964,6 +986,7 @@ vise.on_tick(function(dt)
     local r = page:list():current()
     page.extra_hints = r and r.place and PLACE_HINTS or nil
     UI.tick(dt)
+    if not UI.busy() then show_picture(nil) end
     hold_game(dt)
     if not ped then return end
 
@@ -1019,7 +1042,7 @@ end)
 
 vise.log(NAME .. " " .. VERSION .. ": loaded")
 
--- ViceHook's licence, for the weapon list:
+-- ViceHook's licence, for the weapon list and the picture keys:
 --
 -- MIT License
 --

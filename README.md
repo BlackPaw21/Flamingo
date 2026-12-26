@@ -15,7 +15,7 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 - **It switches itself off online.** Many times a second Flamingo asks the game whether multiplayer is available and whether your character is shared
   with other players. If the game says yes, or gives no clear answer, it closes its menu, ends everything it switched on, and stays off
   until you start the game again.
-- **It never connects to anything.** No internet, no account, no telemetry. It uses only the game's own functions and VISE's keys, menu, saved settings, memory access and log.
+- **It never connects to anything.** No internet, no account, no telemetry. It uses only the game's own functions and VISE's keys, menu, pictures, saved settings, memory access and log.
 - **Do not use it with multiplayer mods.** Nobody tested that lock against them, and they are not what it is made for.
 - **It unlocks nothing that has to be paid for,** and it changes no game file. Game speeds above normal change one value in the running game's
   memory, and only until you close the game.
@@ -25,7 +25,7 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 | Tab | Options |
 |---|---|
 | **Player** | God mode, Sneaky (nobody notices you), infinite stamina, infinite Focus, heal, fill armour, money for the wallet (up to the game's own $20,000) and the bank |
-| **Weapons** | 117 weapons, throwables, tools and sports items in 15 groups, one by one or all guns you have room for at once; infinite ammo. Shows which ones you own |
+| **Weapons** | 117 weapons, throwables, tools and sports items in 15 groups, one by one or all guns you have room for at once; infinite ammo. Shows a picture of each weapon and which ones you own |
 | **Police** | Never wanted, any wanted level from 0 to 6 stars, clear the wanted level and the heat |
 | **Vehicle** | Your own vehicle: save it once, spawn it anywhere. Repair and clean, turn upright, indestructible, endless fuel, endless nitrous, seatbelt |
 | **Teleport** | To your waypoint, back again, and 8 places you save yourself. Your vehicle comes along |
@@ -40,7 +40,7 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 | **World** | **One weapon group** |
 | ![The World tab](docs/world.png) | ![The list of pistols](docs/pistols.png) |
 
-The pictures show version 1.2.0 in the running game.
+The pictures show version 1.2.0 in the running game. Since 1.3.0 the page of a weapon group also shows the weapon you are on, under its name on the right.
 
 ## What you need
 
@@ -125,6 +125,8 @@ An update of Flamingo brings the normal keys back.
 - At x1.5 and x2 the weapon wheel and the game's own slow-motion moments do not slow the game down.
 - A saved place inside a building takes your vehicle in with you. Get out first.
 - Some missions may need traffic, people or the game's own time. If one is stuck, set those options back.
+- The weapon pictures are the game's own, and the game loads them. Flamingo contains none. Four entries have no picture: "Pistol", "Shotgun",
+  "Assault Rifle" and "Binoculars (default)".
 - It cannot give food, cards or story items, or raise the skills Strength, Cardio and Focus.
 
 ## If something is wrong
@@ -144,28 +146,18 @@ An update of Flamingo brings the normal keys back.
 
 Something else? [Open an issue](../../issues) and say what you chose and what happened.
 
-## State of version 1.2.0
-
-Every option except Endless Nitrous was tried in the running game this time, on game build 1.0.2.1 with VISE 0.9.10.
-With VISE 1.0.1 only a short test was made: Flamingo loads, and its menu works.
+## State of version 1.3.0
 
 New:
 
-- **Infinite Focus** on the Player tab.
+- **Weapon pictures:** go to a weapon in the menu and see the game's own picture of it on the right, for 113 of the 117.
 
-Fixed:
-
-- Game speeds x1.5 and x2 did nothing. They work now.
-- After clearing the wanted level the police came back seconds later. Now they leave, and nobody reports you for a minute.
-- God mode did not stop an arrest.
-- An indestructible vehicle still lost wheels, parts and tyres, and got dents.
-- On the keyboard, Space on a saved place asked to empty it and took you there at the same time.
-- The wanted level slider showed the old number after F3.
-- Two explanations on the Help tab showed stray `**`.
-- "Maximum Stamina" is gone: it had no effect. Use "Infinite Stamina".
+All 113 pictures were seen loading in the running game, on game build 1.0.2.1 with VISE 1.0.1, each in less than 0.2 seconds.
+Nothing else changed since version 1.2.0. Every option of that version except Endless Nitrous was tried in the running game with VISE 0.9.10.
 
 **Not proven:**
 
+- Weapon pictures with VISE 0.9.10: its manual says they work, but they were tried with 1.0.1 only.
 - Endless Nitrous: no vehicle with nitrous was found to try it with.
 - Seatbelt: the game accepts it, but nobody flew out of the car in heavy crashes without it either.
 
@@ -177,7 +169,7 @@ runs the tests in a second, without the game. The script keeps to syntax that pl
 
 ## Thanks
 
-[VISE](https://github.com/letilav0/VISE) runs Flamingo and draws its menu. The weapon names and ids come from
+[VISE](https://github.com/letilav0/VISE) runs Flamingo and draws its menu. The weapon names, ids and picture keys come from
 [ViceHook](https://github.com/0x000NULL/vicehook) (MIT, its licence is at the end of `flamingo.luau`).
 
 MIT License. Flamingo is a free, unofficial fan project. It is not made, endorsed or supported by Rockstar Games or Take-Two Interactive.

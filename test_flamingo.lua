@@ -4,7 +4,7 @@ local in_tick, tick, unload = false
 local keys, down, store, tips = {}, {}, {}, {}
 local game = { wallet = 500, multiplayer = false, shared = 0, ped = "ped1", health = 40, wanted = 3, owned = {}, given = {},
     ground = 25, loaded = true, waypoint = true, accept = 1, invincible = {}, no_arrest = {}, drain = {}, frozen = {}, max_wanted = 6,
-    blind = {}, cars = {}, parts = {}, kept = {}, owned_car = {}, burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {} }
+    blind = {}, cars = {}, parts = {}, kept = {}, owned_car = {}, burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {}, pictures = {} }
 
 local function native(fn) return function(...) assert(in_tick, "native call outside the tick") return fn(...) end end
 
@@ -110,6 +110,7 @@ local natives = {
         return answer
     end,
     ["VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY"] = function() return game.upright end,
+    ["GRAPHICS::_DRAW_SPRITE_WITH_UV"] = function(...) game.drawn = { ... } end,
 }
 local call = native(function(name, _, ...) return assert(natives[name], "unknown native " .. name)(...) end)
 
@@ -206,6 +207,8 @@ package.preload.vise_helpers = function() return H end
 package.preload.ui_kit = function() return UI end
 local pieces, consumed = 0, {}
 local Draw = {
+    state = { alpha = 1, skipped = false },
+    width = function() return 1920 end,
     rect = function() pieces = pieces + 1 end,
     shape = function() pieces = pieces + 1 end,
     round_rect = function() pieces = pieces + 7 end,
@@ -214,6 +217,8 @@ local Input = { poll = function() consumed = {} end, consume = function(a) consu
 local COLORS = { tab_edge = {}, list_line2 = {} }
 package.preload.ui_kit_draw = function() return Draw end
 package.preload.ui_kit_input = function() return Input end
+local Parts = { page_detail = function() pieces = pieces + 1 end }
+package.preload.ui_kit_parts = function() return Parts end
 package.preload.ui_kit_look = function() return { colors = COLORS } end
 package.preload.world_nav = function()
     return { resolve_ground_z = native(function(_, _, _, fallback)
@@ -246,6 +251,15 @@ vise = {
         for k, v in pairs(game.list) do part[k - 0x28] = v end
         return part
     end },
+    gameui = {
+        texture_set = native(function(k)
+            assert(k:find("^0x%x+$") and #k == 18, "a picture's key")
+            if game.no_picture then return nil, "not_found" end
+            game.pictures[k] = true
+            return game.loaded
+        end),
+        texture_set_release = native(function(k) local had = game.pictures[k] game.pictures[k] = nil return had == true end),
+    },
     storage = { get = function(k) return store[k] end, set = function(k, v) store[k] = v end },
     on_tick = function(f) tick = f end,
     on_unload = function(f) unload = f end,
@@ -338,6 +352,7 @@ do
                     local text = r.detail and r.detail.body or r.desc or ""
                     assert(not text:find("%w%*%*[^%s]"), "stars would show: " .. r.label)
                     local need = frame + letters(r.label) + letters(r.detail and r.detail.body or r.desc)
+                    if r.detail and r.detail.picture then need = need + 1 end
                     if r.place then need = need + 58 elseif not (r.detail or r.weapon) then need = need + (p == menu and BADGE or letters("Stopped")) end
                     local most = 0                  -- of all parts of the list that show this row
                     for from = 1, i do
@@ -358,6 +373,34 @@ do
     end
     check(menu, FRAME)
     assert(#over == 0, "their text would be cut: " .. table.concat(over, ", "))
+end
+
+-- The picture of a weapon: only the one on show is kept, and none once the menu is closed
+do
+    local with, without, keys = {}, {}, {}
+    for _, r in ipairs(menu.tabs[2].list.rows) do
+        for _, w in ipairs(r.menu and r.menu:list().rows or {}) do
+            if w.weapon then table.insert(w.detail.picture and with or without, w) end
+        end
+    end
+    assert(#with == 113 and #without == 4)
+    local function show(r) game.drawn = nil inside(Parts.page_detail, r.detail, 1170) return game.drawn end
+    local function held() local n = 0 for _ in pairs(game.pictures) do n = n + 1 end return n end
+    open()
+    for _, r in ipairs(with) do
+        local d = assert(show(r), "no picture: " .. r.label)
+        local w, h = d[5] * 1920, d[6] * 1080
+        assert(d[1] == r.detail.picture and d[2] == d[1] and held() == 1 and game.pictures[d[1]])
+        assert(h == 320 and (w == 320 or w == 640) and math.abs(d[3] * 1920 - w / 2 - 1170) < 0.01 and d[11] == 255)
+        keys[d[1]] = true
+    end
+    assert(not show(without[1]) and held() == 0, "leaving a row gives its picture back")
+    game.loaded = false assert(not show(with[1]), "nothing is drawn while the game loads it")
+    game.loaded = true assert(show(with[1]))
+    Draw.state.skipped = true assert(not show(with[1]) and held() == 1) Draw.state.skipped = false
+    game.no_picture = true assert(not show(with[2])) game.no_picture = nil
+    show(with[1]) run(0.1) assert(held() == 1)
+    open_page = nil run(0.1) assert(held() == 0, "closing the menu gives it back")
 end
 
 -- Player
@@ -640,7 +683,7 @@ end
 fresh() key("F1") game.loaded = false game.shared = 1 run(0.1) assert(not game.frozen.car, "never leaves you frozen")
 
 -- It never connects to anything, and uses nothing of VISE but this.
-local uses = { native = 1, input = 1, storage = 1, memory = 1, log = 1, on_tick = 1, on_unload = 1 }
+local uses = { native = 1, gameui = 1, input = 1, storage = 1, memory = 1, log = 1, on_tick = 1, on_unload = 1 }
 for line in io.lines("flamingo.luau") do
     for word in line:gsub("%-%-.*", ""):gmatch("vise%.([%w_]+)") do assert(uses[word], "new use of VISE: " .. word) end
 end
