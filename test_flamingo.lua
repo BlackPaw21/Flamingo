@@ -2,8 +2,8 @@
 -- Run from this folder:  lua test_flamingo.lua
 local in_tick, tick, unload = false
 local keys, down, store, tips = {}, {}, {}, {}
-local game = { wallet = 500, multiplayer = false, shared = 0, ped = "ped1", health = 40, wanted = 3, ranks = { [31] = 90 }, owned = {}, given = {},
-    ground = 25, loaded = true, waypoint = true, accept = 1, invincible = {}, frozen = {}, max_wanted = 6,
+local game = { wallet = 500, multiplayer = false, shared = 0, ped = "ped1", health = 40, wanted = 3, owned = {}, given = {},
+    ground = 25, loaded = true, waypoint = true, accept = 1, invincible = {}, no_arrest = {}, drain = {}, frozen = {}, max_wanted = 6,
     blind = {}, cars = {}, parts = {}, kept = {}, owned_car = {}, burst = {}, fuel = {}, nitro = {}, density = {}, pos = { 10, 20, 30 }, hour = 7, upright = true, heat = {}, blocked = {} }
 
 local function native(fn) return function(...) assert(in_tick, "native call outside the tick") return fn(...) end end
@@ -16,6 +16,11 @@ local natives = {
     ["ENTITY::FREEZE_ENTITY_POSITION"] = function(e, on) game.frozen[e] = on end,
     ["ENTITY::HAS_COLLISION_LOADED_AROUND_POSITION"] = function() return game.loaded end,
     ["PLAYER::SET_MAX_WANTED_LEVEL"] = function(n) game.max_wanted = n end,
+    ["LAW::_SET_CAN_LAW_ARREST_PED"] = function(p, on) game.no_arrest[p] = not on or nil end,
+    ["PLAYER::_SET_PLAYER_SPECIAL_ABILITY_PARAMS"] = function(p, slot, f)
+        assert(f[0] < 0 and f[8] < 0 and f[4] > 0, "only the drain changes, and the game takes 0 for 1")
+        game.drain[p .. slot] = f[4]
+    end,
     ["PLAYER::SET_POLICE_IGNORE_PLAYER"] = function(p, on) game.blind[p .. " police"] = on or nil end,
     ["PLAYER::SET_EVERYONE_IGNORE_PLAYER"] = function(p, on) game.blind[p .. " people"] = on or nil end,
     ["LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES"] = function(p, on) game.blind[p .. " crimes"] = on or nil end,
@@ -27,9 +32,11 @@ local natives = {
     ["MISC::GET_LINE_PLANE_INTERSECTION"] = function(...)
         local a = { ... }
         assert(a[13] == 0x140000000 + 0xAB778B0, "only ever this one value")
-        local fall = a[6] - a[3]    -- the game's own sum, for a ground at height 0
-        assert(a[9] == 1 and a[12] == 0 and fall == -1)
-        game.highest = -a[3] / fall ~= 0
+        -- The game's own sum: from, to, a point of the plane, its normal. It writes nothing when the line runs along the plane.
+        local function dot(i) return a[i] * a[10] + a[i + 1] * a[11] + a[i + 2] * a[12] end
+        local fall = dot(4) - dot(1)
+        if fall == 0 then return false end
+        game.highest = (dot(7) - dot(1)) / fall ~= 0
         game.pokes = (game.pokes or 0) + 1
         return true
     end,
@@ -40,8 +47,6 @@ local natives = {
     ["LAW::_ABSOLVE_PED_RECOGNITION"] = function(p, _, who) assert(#who == 16) game.heat[p .. " face"] = nil end,
     ["VEHICLE::SET_VEHICLE_IS_WANTED"] = function(c, on) game.heat[c] = on or nil end,
     ["PAD::DISABLE_CONTROL_ACTION"] = function(pad, control) game.blocked[pad .. ":" .. control] = true end,
-    ["ATTRIBUTE::GET_ATTRIBUTE_RANK"] = function(_, a) return game.ranks[a] end,
-    ["ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK"] = function(_, a, v) game.ranks[a] = v end,
     ["WEAPON::HAS_PED_GOT_WEAPON"] = function(_, h) return game.owned[h] == true end,
     ["WEAPON::_IS_WEAPON_A_SHORTARM"] = function(h) return h == 0x7F0243FE end,
     ["VISE::_GIVE_ITEM_TO_PED"] = function(_, h, count, fit)
@@ -57,6 +62,9 @@ local natives = {
     ["STREAMING::REQUEST_COLLISION_AT_COORD"] = function() end,
     ["CLOCK::PAUSE_CLOCK"] = function(on) game.clock_stopped = on end,
     ["VEHICLE::SET_VEHICLE_TYRES_CAN_BURST"] = function(c, on) game.burst[c] = on end,
+    ["VEHICLE::SET_VEHICLE_WHEELS_CAN_BREAK"] = function(c, on) game.burst[c .. " wheels"] = on end,
+    ["VEHICLE::SET_VEHICLE_CAN_BREAK"] = function(c, on) game.burst[c .. " parts"] = on end,
+    ["VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED"] = function(c, on) game.burst[c .. " dents"] = on end,
     ["ENTITY::GET_ENTITY_MODEL"] = function(c) return game.cars[c] end,
     ["ENTITY::IS_ENTITY_DEAD"] = function(c) return game.wreck == c end,
     ["ENTITY::IS_ENTITY_A_MISSION_ENTITY"] = function(c) return game.mission == c or game.kept[c] == true end,
@@ -219,6 +227,7 @@ buffer = {    -- Luau has it, plain Lua does not
     fromstring = function(s) return { bytes = s } end,
     tostring = function(b) return b.bytes end,
     readu32 = function(b, at) return b[at] or 0 end,
+    writef32 = function(b, at, v) b[at] = v end,
 }
 vise = {
     log = function() end,
@@ -301,6 +310,9 @@ for _ = 1, 12 do Input.poll(0.03) end assert(not consumed.tab_right)
 down.E = true Input.poll(0.03) assert(consumed.right and not consumed.tab_right)
 down.E = nil down.RIGHT = true Input.poll(0.03) assert(not consumed.right, "the real key right after it must count")
 down.RIGHT = nil for _ = 1, 12 do Input.poll(0.03) end assert(not next(consumed))
+down.SPACE = true Input.poll(0.03) assert(consumed.accept and not consumed.alt, "Space must not choose the row too")
+down.SPACE = nil down.RETURN = true Input.poll(0.03) assert(not consumed.accept, "Enter right after Space must count")
+down.RETURN = nil for _ = 1, 12 do Input.poll(0.03) end assert(not next(consumed))
 
 -- The kit draws 360 sprites a frame, a letter is one, and then the text just ends. A switch costs 3 for a pill, not 7.
 Draw.round_rect(0, 0, 62, 28, 14) assert(pieces == 3)
@@ -322,6 +334,9 @@ do
             for i, r in ipairs(rows) do
                 if r.menu then check(r.menu, SUB_FRAME + 2 * letters(r.menu.title)) end
                 if r.kind ~= "header" then
+                    -- The menu ends bold text only before a space.
+                    local text = r.detail and r.detail.body or r.desc or ""
+                    assert(not text:find("%w%*%*[^%s]"), "stars would show: " .. r.label)
                     local need = frame + letters(r.label) + letters(r.detail and r.detail.body or r.desc)
                     if r.place then need = need + 58 elseif not (r.detail or r.weapon) then need = need + (p == menu and BADGE or letters("Stopped")) end
                     local most = 0                  -- of all parts of the list that show this row
@@ -347,14 +362,9 @@ end
 
 -- Player
 open()
-assert(find("Maximum Stamina").value == 90 and find("Wanted Level").value == 3 and find("Time of Day").value == 7)
+assert(find("Wanted Level").value == 3 and find("Time of Day").value == 7)
 assert(press("Heal") == "Healed" and game.health == 200)
 assert(press("Fill Armour"):find("vest"))
-set("Maximum Stamina", 100) assert(game.ranks[31] == 100 and find("Maximum Stamina").max == 100, "the game allows 100 at most")
-game.ranks[31] = 0
-open() assert(find("Maximum Stamina").disabled, "an unexpected rank switches the slider off")
-local r, list = find("Maximum Stamina")
-inside(function() r.on_change(200, list, r) end) assert(game.ranks[31] == 0, "must not write over an unexpected rank")
 assert(press("Wallet + $10,000") == "$10500 now")
 assert(press("Wallet + $10,000") == "$20000 now", "stops at the game's limit")
 assert(press("Wallet + $10,000") == "The wallet is full" and game.wallet == 20000)
@@ -367,10 +377,12 @@ game.wallet = -1
 assert(press("Wallet + $10,000") == "Not ready" and press("Set Wallet to $20,000") == "Not ready" and game.wallet == -1)
 open() assert(find("Heal").badge == nil, "old answers go when the menu opens again")
 assert(press("Heal") == "Healed" and press("Fill Armour") and find("Heal").badge == nil, "only the newest answer stays")
-set("God Mode", true) assert(game.invincible.ped1)
+set("God Mode", true) set("Infinite Focus", true) assert(game.invincible.ped1 and game.no_arrest.ped1 and game.drain.ped11 < 0.001)
 game.ped = "ped2" run(0.1)
 assert(game.invincible.ped2 and not game.invincible.ped1, "god mode must follow the character switch")
-set("God Mode", false) assert(game.invincible.ped2 == false)
+assert(game.no_arrest.ped2 and not game.no_arrest.ped1 and game.drain.ped21 < 0.001 and game.drain.ped11 == 1, "so do arrest and focus")
+set("Infinite Focus", false) assert(game.drain.ped20 == 1 and game.drain.ped21 == 1, "focus runs out again")
+set("God Mode", false) assert(game.invincible.ped2 == false and not game.no_arrest.ped2)
 set("Sneaky", true)
 for _, who in ipairs({ "people", "police", "crimes", "witnesses" }) do assert(game.blind["ped2 " .. who], who) end
 local calm = game.calm run(1) assert(game.calm == calm + 30, "every frame")
@@ -382,7 +394,7 @@ run(1) assert(game.invincible.ped2 == false)
 
 -- Police
 set("Wanted Level", 4) assert(game.wanted == 4)
-set("Never Wanted", true) assert(game.max_wanted == 0 and game.wanted == 0)
+set("Never Wanted", true) assert(game.max_wanted == 0 and game.wanted == 0 and find("Wanted Level").value == 0, "the slider follows")
 set("Wanted Level", 2) assert(game.max_wanted == 6 and game.wanted == 2, "asking for stars must lift never wanted")
 assert(find("Never Wanted").value == false) run(1) assert(game.wanted == 2)
 key("F3") assert(game.wanted == 0 and tips[#tips]:find("cleared"))
@@ -403,6 +415,15 @@ end
 set("Never Wanted", false)
 game.vehicle = nil run(1)
 heat_up("ped2 face") key("F3") assert(next(game.heat) == nil, "on foot too")
+-- Late reports count for nothing for a minute, then the police work again
+run(1) assert(game.max_wanted == 0 and game.blind["ped2 police"] and game.blind["ped2 witnesses"] and game.blind["ped2 crimes"])
+heat_up("ped2 crimes") game.wanted = 2 run(1) assert(game.wanted == 0 and next(game.heat) == nil, "a late report is cleared")
+set("Never Wanted", true) set("Never Wanted", false) run(1) assert(game.max_wanted == 0, "the calm outlasts another switch")
+run(70) assert(game.max_wanted == 0, "the menu does not use it up")
+UI.close_all() run(58) assert(game.max_wanted == 0) run(4) assert(game.max_wanted == 6 and next(game.blind) == nil, "the calm ends")
+key("F3") set("Wanted Level", 3) run(1) assert(game.wanted == 3 and game.max_wanted == 6 and next(game.blind) == nil, "asking for stars ends the calm")
+set("Never Wanted", true) UI.close_all() key("F3") run(65) assert(game.max_wanted == 0 and game.blind["ped2 police"], "never wanted outlasts the calm")
+set("Never Wanted", false)
 
 -- Weapons
 inside(function() local g, l = find("Give All Guns") g.on_select(l, g) end) run(0.1)
@@ -435,9 +456,11 @@ set("Indestructible", true) set("Endless Fuel", true) set("Endless Nitrous", tru
 assert(game.belt == true)
 game.vehicle = "car" run(1)
 assert(game.invincible.car and game.burst.car == false and game.fuel.car == 1 and game.nitro.car == 1)
+for _, what in ipairs({ " wheels", " parts", " dents" }) do assert(game.burst["car" .. what] == false, what) end
 assert(press("Repair and Clean") == "Like new" and press("Turn Upright") == "Upright")
 game.vehicle = "bike" run(1)
 assert(game.invincible.car == false and game.burst.car == true and game.fuel.car == 0, "the car left behind is normal again")
+for _, what in ipairs({ " wheels", " parts", " dents" }) do assert(game.burst["car" .. what] == true, what) end
 assert(game.invincible.bike and game.nitro.bike == nil, "no nitrous for one without it")
 game.vehicle, game.gone = nil, "bike" run(1)
 assert(game.invincible.bike == true, "a car that is gone must not be touched")

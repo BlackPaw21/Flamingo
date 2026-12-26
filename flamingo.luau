@@ -1,4 +1,4 @@
--- Flamingo 1.1.2, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
+-- Flamingo 1.2.0, a light story-mode trainer for GTA VI (build 1.0.2.1), made for a controller or the keyboard.
 -- https://github.com/BlackPaw21/Flamingo, MIT License, copyright (c) 2026 BlackPaw21
 --
 -- Install: put this file into VISE's scripts folder (VISE 0.9.10 or newer). Mangrove does it for you.
@@ -10,7 +10,7 @@
 -- Kept to syntax plain Lua 5.4 also accepts, so test_flamingo.lua can run it without the game.
 -- The UI kit runs the menu inside our own tick, so its rows may call the game directly.
 
-local NAME, VERSION = "Flamingo", "1.1.2"
+local NAME, VERSION = "Flamingo", "1.2.0"
 local KEY_MENU, KEY_TELEPORT, KEY_CLEAR_WANTED = "F12", "F1", "F3"
 local PAD_MENU = { "LB", "DPAD_RIGHT" }
 local STREAM_TIMEOUT_S = 12      -- the game may sit on a slow disk: allow a slow load
@@ -20,7 +20,6 @@ local MENU_SPEED = 0.01
 local PAUSE_CONTROLS = { 0xD82E0BD2, 0x4A903C11 }    -- INPUT_FRONTEND_PAUSE and INPUT_FRONTEND_PAUSE_ALTERNATE
 local NOBODY = string.rep("\0", 16)                  -- an empty handle
 local TRACKER = 0x8C570222                           -- the slot of the part that calls the police
-local ATTR_MAX_STAMINA = 31
 
 local H = require("vise_helpers")
 local Nav = require("world_nav")
@@ -43,9 +42,11 @@ Draw.rect = function(x, y, w, h, c, heading)
 end
 
 -- The game's keyboard map also makes RB of Q and D-pad right of E. So Q went left and right at once,
--- and E changed the value of the row it left. The pad press can outlast the key by a moment.
-local TWINS = { Q = { "tab_right", "E" }, E = { "right", "RIGHT" } }    -- what it also presses, and the key that means it
-local twin_left = { Q = 0, E = 0 }
+-- and E changed the value of the row it left. Space, the handbrake, is A as well: on a saved place it asked
+-- to empty it and went there too. The pad press can outlast the key by a moment.
+-- What the key also presses, and the key that means it:
+local TWINS = { Q = { "tab_right", "E" }, E = { "right", "RIGHT" }, SPACE = { "accept", "RETURN" } }
+local twin_left = { Q = 0, E = 0, SPACE = 0 }
 local poll = Input.poll
 Input.poll = function(dt)
     poll(dt)
@@ -250,8 +251,11 @@ local function say(text, row)
     answered = row
 end
 
+local police    -- the tab, made further down
+
 -- The stars, and the heat that stays after them: what the police and witnesses know about you and your car.
 local function clear_wanted(p)
+    if police then police:set_value("stars", 0) end
     H.clear_wanted_level(p)
     pcall(call, "LAW::_CLEAR_CRIME_RECORD_FOR_PED", "h,b->", p, true)
     pcall(call, "LAW::_ABSOLVE_PED_CRIMES", "h,i32,h->", p, 0, NOBODY)
@@ -282,22 +286,41 @@ local function set_speed(v)
         if at then
             fast = v > 1
             local height = fast and 1 or 0
-            pcall(call, "MISC::GET_LINE_PLANE_INTERSECTION", "v3,v3,v3,v3,u64->b", 0, 0, height, 0, 0, height - 1, 0, 0, 1, 0, 0, 0, at)
+            pcall(call, "MISC::GET_LINE_PLANE_INTERSECTION", "v3,v3,v3,v3,u64->b", 0, 0, height, 0, 0, height - 1, 0, 0, 0, 0, 0, 1, at)
         end
     end
-    -- The helper goes no higher than 1.
+    -- The helper goes no higher than 1. The game moves on by 50 ms per frame at most, so at 30 frames per second x1.5 is the limit.
     if fast then pcall(call, "MISC::SET_TIME_SCALE", "f32->", v) else H.set_time_scale(v) end
 end
 
 -- Switches ----------------------------------------------------------------------------------------
 
-local PED = {
-    god = function(p, v) pcall(call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", p, v) end,
+local PED
+PED = {
+    god = function(p, v)
+        pcall(call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", p, v)
+        pcall(call, "LAW::_SET_CAN_LAW_ARREST_PED", "h,b->", p, not v)
+    end,
     stamina = function(p, v) H.set_infinite_stamina(p, v) end,
+    -- Three factors: how fast focus fills, how fast it runs out, and its meter. Below 0 leaves one as it is,
+    -- and the game takes 0 for 1, so "never" is a very small number. Slot 1 is the one L3 + R3 starts.
+    focus = function(p, v)
+        local factors = buffer.create(12)
+        buffer.writef32(factors, 0, -1)
+        buffer.writef32(factors, 4, v and 1e-6 or 1)
+        buffer.writef32(factors, 8, -1)
+        for slot = 0, 1 do pcall(call, "PLAYER::_SET_PLAYER_SPECIAL_ABILITY_PARAMS", "h,i32,buf->", p, slot, factors) end
+    end,
     seatbelt = function(p, v) H.set_seatbelt(p, v) end,
     ammo = function(p, v)
         H.set_infinite_ammo_all(p, v)
         H.set_infinite_ammo_clip(p, v)
+    end,
+    -- After clearing. Officers in the fight and people already on the phone report again seconds later, so nobody may for a while.
+    calm = function(p, v)
+        PED.never_wanted(p, v)
+        pcall(call, "LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES", "h,b->", p, v)
+        pcall(call, "LAW::_SUPPRESS_WITNESSES_FOR_PED", "h,b->", p, v)
     end,
     never_wanted = function(p, v)
         pcall(call, "PLAYER::SET_MAX_WANTED_LEVEL", "i32->", v and 0 or 6)
@@ -312,10 +335,13 @@ local PED = {
     end,
     clock = function(_, v) pcall(call, "CLOCK::PAUSE_CLOCK", "b->", v) end,
 }
+-- What an invincible car still suffers: flat tyres, lost wheels and parts, dents and scratches.
+local CAR_CAN = { "VEHICLE::SET_VEHICLE_TYRES_CAN_BURST", "VEHICLE::SET_VEHICLE_WHEELS_CAN_BREAK", "VEHICLE::SET_VEHICLE_CAN_BREAK",
+    "VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED" }
 local CAR = {
     car_god = function(c, v)
         pcall(call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", c, v)
-        pcall(call, "VEHICLE::SET_VEHICLE_TYRES_CAN_BURST", "h,b->", c, not v)
+        for _, can in ipairs(CAR_CAN) do pcall(call, can, "h,b->", c, not v) end
     end,
     fuel = function(c, v) H.set_min_petrol_level_fraction(c, v and 1 or 0) end,
     nitrous = function(c, v) if v and H.has_nitrous(c) then H.set_nitrous_level(c, 1) end end,
@@ -336,9 +362,18 @@ local function set_switch(name, v)
         on[name], refresh_left = true, 0
         return
     end
-    on[name] = nil
+    on[name], refresh_left = nil, 0    -- what is still on may need what this one takes away
     if PED[name] and last_ped then PED[name](last_ped, false) end
     if CAR[name] and last_car and H.entity_exists(last_car) then CAR[name](last_car, false) end
+end
+
+-- How long nobody reports you after clearing. After 30 seconds the officers in the fight still came back, after 45 they had left.
+local CALM = 60
+local calm_left = 0
+local function calm_down()
+    calm_left = CALM
+    clear_wanted(ped)
+    set_switch("calm", true)
 end
 
 -- Player ------------------------------------------------------------------------------------------
@@ -354,16 +389,6 @@ local function armour(row)
     H.set_ped_armour_all_zones(ped, 100)
     local _, total = H.get_ped_total_armour(ped)
     say(total > 0 and "Full" or "Put a vest on first", row)
-end
-
--- A base rank, or nil when the value read is not a sane one. Then nothing may be written either.
-local function get_rank(attr)
-    local ok, rank = pcall(call, "ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, attr)
-    return ok and rank >= 1 and rank <= 1000 and rank or nil
-end
-
-local function set_rank(attr, v)
-    if get_rank(attr) then pcall(call, "ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, attr, v) end
 end
 
 -- The game's own limit for cash in the pocket. With more than that, shops refuse it.
@@ -730,21 +755,19 @@ end
 local refresh
 page = UI.page({ title = NAME, tabs = {}, on_open = function() refresh() end, on_key = place_key })
 
-local player = page:add_tab({ name = "Player", rows = {
-    switch("God Mode", "god", "Nothing hurts you, as Jason or as Lucia."),
+page:add_tab({ name = "Player", rows = {
+    switch("God Mode", "god", "Nothing hurts you and nobody arrests you."),
     switch("Sneaky", "sneaky", "Nobody notices you. Some missions need it off."),
     switch("Infinite Stamina", "stamina", "Run, swim and climb without getting tired."),
+    switch("Infinite Focus", "focus", "L3 + R3 lasts until you press it again."),
     action("Heal", heal, "Fills your health."),
     action("Fill Armour", armour, "Fills the vest you wear. Put one on first."),
-    -- The rank for health (30) exists too, but the maximum health stays the same whatever it is.
-    UI.slider("Maximum Stamina", { id = "stamina_max", min = 30, max = 100, step = 10, value = 100,
-        desc = "Goes into your save. The game allows 100 at most." }, function(v) if ped then set_rank(ATTR_MAX_STAMINA, v) end end),
     UI.header("Money"),
     action("Wallet + $10,000", function(r) add_wallet(10000, r) end,
-        "Up to $20,000, the game's limit. Goes into your save."),
+        "Up to $20,000. The HUD may show it later."),
     action("Set Wallet to $20,000", fill_wallet,
-        "Shops can refuse more than that. Goes into your save."),
-    action("Bank + $100,000", function(r) add_bank(100000, r) end, "Money on your bank account. Goes into your save."),
+        "The game's limit. The HUD may show it later."),
+    action("Bank + $100,000", function(r) add_bank(100000, r) end, "Goes into your save."),
 } })
 
 local gun_lists = {}
@@ -774,13 +797,13 @@ for _, g in ipairs(GROUPS) do
 end
 page:add_tab({ name = "Weapons", rows = weapon_rows })
 
-local police
 police = page:add_tab({ name = "Police", rows = {
     switch("Never Wanted", "never_wanted", "The police ignore you, whatever you do."),
     UI.slider("Wanted Level", { id = "stars", min = 0, max = 6, step = 1, value = 0,
         desc = "Choosing stars switches Never Wanted off." }, function(v)
         if not ped then return end
-        if v == 0 then return clear_wanted(ped) end
+        if v == 0 then return calm_down() end
+        set_switch("calm", false)
         if on.never_wanted then
             set_switch("never_wanted", false)
             police:set_value("never_wanted", false)
@@ -788,10 +811,9 @@ police = page:add_tab({ name = "Police", rows = {
         H.set_wanted_level(ped, v)
     end),
     action("Clear Wanted Level", function(r)
-        clear_wanted(ped)
-        police:set_value("stars", 0)
+        calm_down()
         say("Cleared", r)
-    end, "The heat goes too: nobody looks for you or your car. **" .. KEY_CLEAR_WANTED .. "** does the same without the menu."),
+    end, "The heat goes too, and nobody reports you for a minute. **" .. KEY_CLEAR_WANTED .. "** does the same without the menu."),
 } })
 
 page:add_tab({ name = "Vehicle", rows = {
@@ -844,7 +866,7 @@ local world = page:add_tab({ name = "World", rows = {
     choice("Game Speed", SPEED, function(v)
         speed = v
         if v > 1 and not pick_address() then say("This game build cannot run faster than normal") end
-    end, "Fast for the boring parts, slow for the good ones. Starts when you close the menu."),
+    end, "x2 needs 40 frames per second: at 30 it runs like x1.5. Starts when you close the menu."),
     UI.header("How Busy It Is"),
     choice("Traffic", CROWD, function(v) traffic = v end, "Fewer cars also help the frame rate. Some missions may need traffic."),
     choice("People", CROWD, function(v) people = v end, "Fewer people also help the frame rate. Some missions may need them."),
@@ -854,14 +876,14 @@ local function help(label, body, badge) return UI.action(label, nil, { badge = b
 
 page:add_tab({ name = "Help", rows = {
     help("Flamingo", "For story mode only: it switches itself off in a game that has multiplayer, and never connects to anything.", VERSION),
-    help("Who Made It", "Made by **BlackPaw21**. A fan project, not made or endorsed by Rockstar Games."),
+    help("Who Made It", "**BlackPaw21** made it. A fan project, not made or endorsed by Rockstar Games."),
     help("Your Looks", "Flamingo never touches the model, outfit or looks of your character."),
     help("Moving", "Arrows or D-pad. Q and E, or LB and RB, change the tab. Left and right change a value.\n\n" ..
         "The game waits while the menu is open."),
     help("Choosing", "Enter or A chooses. Backspace or B goes back. Escape or Start closes the menu.\n\n" ..
         "The answer shows on the row itself."),
     help("Shortcut Keys", "**" .. KEY_MENU .. "** or LB + D-pad right: the menu.\n**" .. KEY_TELEPORT ..
-        "**: to the waypoint.\n**" .. KEY_CLEAR_WANTED .. "**: clear the wanted level.\n\n" ..
+        "** to the waypoint.\n**" .. KEY_CLEAR_WANTED .. "** clear wanted level.\n\n" ..
         "Edit flamingo.luau to change them."),
     help("Two Handguns", "The game lets you carry two handguns or small SMGs: get rid of one for another. " ..
         "Long guns have no such limit."),
@@ -870,7 +892,7 @@ page:add_tab({ name = "Help", rows = {
         "Your vehicle comes along."),
     help("Saved Places", "Choose an empty one to save where you stand, and again to go back.\n\n" ..
         "Space or X empties it, F or Y saves over it."),
-    help("What Stays", "Weapons, money and maximum stamina go into your save: keep a copy of it. " ..
+    help("What Stays", "Weapons and money go into your save: keep a copy of it. " ..
         "Saved places and your vehicle stay too."),
     help("What Ends", "Every switch, the weather and the game speed end with the game."),
     help("No Ground Found", "The map did not load in time. Try again, or put the waypoint on a road."),
@@ -893,9 +915,6 @@ refresh = function()
         if r.place then show_place(r, pos) end
     end
     if not ped then return end
-    local rank = get_rank(ATTR_MAX_STAMINA)
-    player:get("stamina_max").disabled = rank == nil
-    if rank then player:set_value("stamina_max", rank) end
     local ok, stars = H.get_wanted_level(ped)
     if ok then police:set_value("stars", stars) end
     local ok_c, hour = H.get_clock()
@@ -950,8 +969,12 @@ vise.on_tick(function(dt)
 
     if vise.input.just_pressed(KEY_TELEPORT) then warp_to_waypoint() end
     if vise.input.just_pressed(KEY_CLEAR_WANTED) then
-        clear_wanted(ped)
+        calm_down()
         say("Wanted level cleared")
+    end
+    if on.calm and not UI.busy() then
+        calm_left = calm_left - dt
+        if calm_left <= 0 then set_switch("calm", false) end
     end
 
     refresh_left = refresh_left - dt

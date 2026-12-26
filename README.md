@@ -22,7 +22,7 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 
 | Tab | Options |
 |---|---|
-| **Player** | God mode, Sneaky (nobody notices you), infinite stamina, heal, fill armour, maximum stamina, money for the wallet (up to the game's own $20,000) and the bank |
+| **Player** | God mode, Sneaky (nobody notices you), infinite stamina, infinite Focus, heal, fill armour, money for the wallet (up to the game's own $20,000) and the bank |
 | **Weapons** | 117 weapons, throwables, tools and sports items in 15 groups, one by one or all guns you have room for at once; infinite ammo. Shows which ones you own |
 | **Police** | Never wanted, any wanted level from 0 to 6 stars, clear the wanted level and the heat |
 | **Vehicle** | Your own vehicle: save it once, spawn it anywhere. Repair and clean, turn upright, indestructible, endless fuel, endless nitrous, seatbelt |
@@ -79,7 +79,7 @@ The game waits while the menu is open: time all but stops, and goes on when you 
 | Key | Does |
 |---|---|
 | F1 | Teleports to the waypoint on your map |
-| F3 | Clears the wanted level and the heat |
+| F3 | Clears the wanted level and the heat. Nobody reports you for a minute after that |
 
 ### Step by step
 
@@ -91,6 +91,8 @@ The game waits while the menu is open: time all but stops, and goes on when you 
 - **Your own vehicle:** get in, open Vehicle and choose "Make This Mine". From then on "Spawn My Vehicle" puts it in front of you.
   Stand in the open when you do. If it was destroyed, or you started the game again, you get a new one with the same paint and parts.
 - **Move unseen:** switch on "Sneaky" on the Player tab. People and police do not react to you or to what you do.
+- **Lose the police:** press F3. The officers who are after you give up and leave, and nobody reports you for a minute. Drive away in that time.
+- **Stay focused:** switch on "Infinite Focus" on the Player tab, then press L3 + R3 as usual. Focus lasts until you press it again.
 - **Skip the boring parts:** World, then set Game Speed to "x1.5" or "x2". It starts when you close the menu.
 - **Help the frame rate:** World, then set Traffic and People to "Half" or "Few".
 
@@ -101,15 +103,17 @@ An update of Flamingo brings the normal keys back.
 
 ## Good to know
 
-- **Weapons, money and maximum stamina go into your save.** Keep a copy of your save.
+- **Weapons and money go into your save.** Keep a copy of your save.
+- The money display of the game can show the old amount for your wallet until you save and load. The money is there.
 - Saved places and your own vehicle stay too. Every switch, the weather and the game speed end with the game.
-- God mode follows you between Jason and Lucia. The vehicle switches follow you into the next vehicle.
+- God mode also stops arrests, and it follows you between Jason and Lucia. The vehicle switches follow you into the next vehicle.
 - A new copy of your vehicle has the paint and parts, but not the old number plate text, dirt or damage.
 - Switch Sneaky off for a mission in which people have to notice you.
+- Game speed x2 needs 40 frames per second. At 30 it runs like x1.5, because the game never moves on by more than 50 ms per frame.
 - At x1.5 and x2 the weapon wheel and the game's own slow-motion moments do not slow the game down.
 - A saved place inside a building takes your vehicle in with you. Get out first.
 - Some missions may need traffic, people or the game's own time. If one is stuck, set those options back.
-- It cannot give food, cards or story items, or set Strength, Cardio and Focus.
+- It cannot give food, cards or story items, or raise the skills Strength, Cardio and Focus.
 
 ## If something is wrong
 
@@ -123,24 +127,34 @@ An update of Flamingo brings the normal keys back.
 | "Your vehicle did not come" | There was no room for it. Go to a road or an open place and try again |
 | "This game build cannot run faster than normal" | Rockstar changed the game. Slow motion still works; faster speeds need a new version of Flamingo |
 | "Put a vest on first" | Armour needs a vest |
+| The wanted level stays at 0 | Some places, such as a private rooftop, give no stars. Go to the street |
 | A shop does not take your cash | You have more than the $20,000 the game allows in your pocket. Choose Player, "Set Wallet to $20,000" |
 
 Something else? [Open an issue](../../issues) and say what you chose and what happened.
 
-## State of version 1.1.2
+## State of version 1.2.0
 
-Fixed, after a first test in the running game:
+Every option except Endless Nitrous was tried in the running game this time, on game build 1.0.2.1.
 
-- The explanations on the right were cut off in many rows, most of all in Vehicle and Help. They are shorter now, and Help has more, smaller parts.
-- On the keyboard, Q did nothing, and E could also change the value of the row you left.
-- "Maximum Health" is gone: it did nothing. "Maximum Stamina" ends at 100, the most the game allows.
-- A handgun you have no room for says "Two handguns at most".
+New:
 
-**Worked in the running game:** the menu, Heal, the wallet and the bank, Give All Guns, the wanted level and clearing it, and the teleport to the waypoint.
+- **Infinite Focus** on the Player tab.
 
-**Not tested in the running game yet:** the fixes above in their final form, God mode under fire, Sneaky, Never Wanted, Infinite Ammo, everything on
-the Vehicle and World tabs, saved places and Back Again. Their logic is tested with a simulated game (`test_flamingo.lua`), and VISE's own checker accepts
-every call Flamingo makes. Copy your save before you try them, and please report what does not work.
+Fixed:
+
+- Game speeds x1.5 and x2 did nothing. They work now.
+- After clearing the wanted level the police came back seconds later. Now they leave, and nobody reports you for a minute.
+- God mode did not stop an arrest.
+- An indestructible vehicle still lost wheels, parts and tyres, and got dents.
+- On the keyboard, Space on a saved place asked to empty it and took you there at the same time.
+- The wanted level slider showed the old number after F3.
+- Two explanations on the Help tab showed stray `**`.
+- "Maximum Stamina" is gone: it had no effect. Use "Infinite Stamina".
+
+**Not proven:**
+
+- Endless Nitrous: no vehicle with nitrous was found to try it with.
+- Seatbelt: the game accepts it, but nobody flew out of the car in heavy crashes without it either.
 
 ## For developers
 
