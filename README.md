@@ -1,3 +1,5 @@
+![Flamingo, a trainer for GTA VI story mode](docs/banner.png)
+
 # Flamingo
 
 **A light trainer for GTA VI, for story mode only.**
@@ -29,6 +31,16 @@ a picture. It stays small on purpose, and it never touches the model, outfit or 
 | **Teleport** | To your waypoint, back again, and 8 places you save yourself. Your vehicle comes along |
 | **World** | Time of day, stop the clock, weather, game speed from x0.25 to x2, fewer cars and people |
 | **Help** | This guide, inside the game |
+
+| Player | Weapons |
+|---|---|
+| ![The Player tab](docs/player.png) | ![The Weapons tab](docs/weapons.png) |
+| **Vehicle** | **Teleport** |
+| ![The Vehicle tab](docs/vehicle.png) | ![The Teleport tab](docs/teleport.png) |
+| **World** | **One weapon group** |
+| ![The World tab](docs/world.png) | ![The list of pistols](docs/pistols.png) |
+
+The pictures show version 1.2.0 in the running game.
 
 ## What you need
 
@@ -134,7 +146,8 @@ Something else? [Open an issue](../../issues) and say what you chose and what ha
 
 ## State of version 1.2.0
 
-Every option except Endless Nitrous was tried in the running game this time, on game build 1.0.2.1.
+Every option except Endless Nitrous was tried in the running game this time, on game build 1.0.2.1 with VISE 0.9.10.
+With VISE 1.0.1 only a short test was made: Flamingo loads, and its menu works.
 
 New:
 
